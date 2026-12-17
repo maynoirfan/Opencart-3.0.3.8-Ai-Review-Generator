@@ -1,0 +1,7 @@
+* text=auto eol=lf
+
+# Keep the extension archive limited to install.xml and upload/.
+/.gitattributes export-ignore
+/.gitignore export-ignore
+/README.md export-ignore
+/tests export-ignore

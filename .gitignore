@@ -1,0 +1,17 @@
+# Local configuration and logs
+.env
+.env.*
+!.env.example
+*.log
+*.sql
+*.sql.gz
+*.bak
+
+# Generated installation packages
+*.zip
+
+# Editors and operating systems
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
