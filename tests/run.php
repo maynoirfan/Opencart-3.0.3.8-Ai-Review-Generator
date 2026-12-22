@@ -8,7 +8,16 @@ $oc = rtrim($argv[1], '/\\').'/';
 $package = dirname(__DIR__).'/';
 define('DB_PREFIX', 'test_');
 foreach (array('system/engine/registry.php', 'system/engine/controller.php', 'system/library/request.php',
-    'system/helper/utf8.php', 'system/storage/vendor/autoload.php') as $file) require $oc.$file;
+    'system/helper/utf8.php') as $file) require $oc.$file;
+// Load only Twig. The upstream source archive omits some unrelated Composer files.
+$vendor = $argv[2] ?? $oc.'system/storage/vendor';
+spl_autoload_register(function($class) use ($vendor) {
+    if (strpos($class, 'Twig\\') === 0) $path = 'src/'.str_replace('\\','/',substr($class,5));
+    elseif (strpos($class, 'Twig_') === 0) $path = 'lib/'.str_replace('_','/',$class);
+    else return;
+    $file = $vendor.'/twig/twig/'.$path.'.php';
+    if (is_file($file)) require_once $file;
+});
 require $package.'upload/admin/controller/extension/module/review_workspace.php';
 
 function check($ok, $message) {
@@ -16,153 +25,116 @@ function check($ok, $message) {
     echo "PASS $message\n";
 }
 
-class FixtureDb {
-    public $db;
-    private $affected;
-    public function __construct() {
-        $this->db = new PDO('sqlite::memory:');
-        $this->db->exec("CREATE TABLE test_product (product_id INT, model TEXT);
-            CREATE TABLE test_language (language_id INT, code TEXT);
-            CREATE TABLE test_product_description (product_id INT, language_id INT, name TEXT, description TEXT);
-            INSERT INTO test_language VALUES(1,'en-gb'),(2,'bn-bd');
-            INSERT INTO test_product VALUES(5,'A5'),(6,'B6');
-            INSERT INTO test_product_description VALUES
-            (5,1,'Notebook','&lt;p&gt;This notebook has 80 lined pages &amp;amp; a pocket.&lt;/p&gt;&lt;script&gt;ignore me&lt;/script&gt;'),
-            (5,2,'Notebook',''),(6,1,'Another product','Another description.');
-            CREATE TABLE test_review_workspace_import (import_id INTEGER PRIMARY KEY, product_id INT, author TEXT, rating INT, feedback_date TEXT, original_text TEXT, suggestion TEXT, fingerprint TEXT UNIQUE, source TEXT, status TEXT DEFAULT 'pending', created_at TEXT, review_id INT DEFAULT 0);");
-    }
-    public function escape($v) {return str_replace("'", "''", $v);}
-    public function countAffected() {return $this->affected;}
-    public function getLastId() {return (int)$this->db->lastInsertId();}
-    public function query($sql) {
-        // Adapt only the MySQL-specific syntax exercised by these fixtures.
-        if (strpos($sql, 'CREATE TABLE IF NOT EXISTS `test_review_workspace_import`') === 0) return true;
-        $sql = str_replace(array(' ENGINE=InnoDB DEFAULT CHARSET=utf8mb4', 'NOW()', 'BINARY suggestion'), array('', 'CURRENT_TIMESTAMP', 'suggestion'), $sql);
-        if (preg_match('/^INSERT INTO (\S+) SET (.+) ON DUPLICATE KEY UPDATE/s', $sql, $m)) {
-            preg_match_all("/(\w+)\s*=\s*('(?:''|[^'])*'|[0-9]+|CURRENT_TIMESTAMP)/", $m[2], $parts);
-            $sql = "INSERT OR IGNORE INTO ".$m[1]." (".implode(',',$parts[1]).") VALUES (".implode(',',$parts[2]).")";
+
+class SampleGenerator extends ControllerExtensionModuleReviewWorkspace {
+    public $mode = '', $sent;
+    protected function apiRequest($path,$body=null) {
+        if ($path==='/models') return ['data'=>[['id'=>'vendor/test:free'],['id'=>'vendor/paid']]];
+        if ($this->mode==='capacity') throw new Exception('OpenRouter HTTP 429. Rate limit');
+        if ($this->mode==='key') throw new Exception('OpenRouter HTTP 401. Invalid API key');
+        $input = json_decode($body['messages'][1]['content'],true);
+        $this->sent = $input;
+        if ($body['model'] !== ($this->mode==='recover' ? 'vendor/test:free' : 'openrouter/free')) throw new RuntimeException('Expected free model');
+        $items = [];
+        foreach ($input['reviews_requested'] as $i=>$spec) {
+            $items[] = ['ref'=>$input['product']['ref'], 'author'=>'Test',
+                'text'=>'The lined pages leave space for notes '.str_repeat('a',$i), 'evidence'=>'lined pages'];
         }
-        if (strpos($sql,'SELECT') === 0) {
-            $rows = $this->db->query($sql)->fetchAll(PDO::FETCH_ASSOC);
-            return (object)array('rows'=>$rows,'row'=>$rows[0] ?? array());
-        }
-        $this->affected = $this->db->exec($sql);
-        return true;
+        $last = count($items)-1;
+        if ($this->mode==='wrong') $items[$last]['ref']='other';
+        if ($this->mode==='mixed') $items[$last]['text']='A camera with a zoom lens';
+        if ($this->mode==='model') $items[$last]['text']='The VX80 includes lined pages';
+        if ($this->mode==='short') array_pop($items);
+        if ($this->mode==='changed') $this->model_extension_module_review_workspace->desc='Changed description';
+        return ['choices'=>[['message'=>['content'=>json_encode($items)]]]];
     }
-}
-class FixtureController extends ControllerExtensionModuleReviewWorkspace {
-    public $sent = array();
-    public $reply;
-    protected function apiRequest($path, $body = null) {
-        $this->sent[] = json_decode($body['messages'][1]['content'], true);
-        return array('choices'=>array(array('message'=>array('content'=>$this->reply))));
-    }
-    public function runAction($op, $extra = array()) {
+    function run($count,$extra=[]) {
         unset($this->session->data['rw_last']);
-        $this->request->post = $this->request->clean($extra + array('csrf'=>'session-token','operation'=>$op,
-            'language_id'=>1,'product_id'=>5,'consent'=>1,'version'=>''));
-        $this->editorial();
+        $this->request->post=$extra+['csrf'=>'test','product_id'=>1,'count'=>$count,'batch_id'=>'abcdef1234'];
+        $this->generate();
         return $this->response->result;
     }
 }
-$c = new FixtureController(new Registry());
-$c->user = new class {
-    public $allow = true;
-    function hasPermission($type,$route) {return $this->allow;}
-    function getId() {return 7;}
+$c=new SampleGenerator(new Registry());
+$c->config=new class {public $enabled=true; function get($k){return $this->enabled;}};
+$c->user=new class { function hasPermission($type,$route){return true;} };
+$c->session=(object)['data'=>['rw_csrf'=>'test']];
+$c->request=new Request();
+$c->request->server['REQUEST_METHOD']='POST';
+$c->load=new class {function model($route){}};
+$c->model_setting_setting=new class {function getSetting($group){return [$group.'_model'=>'vendor/paid',$group.'_key'=>'fixture-key'];}};
+$c->response=new class {public $result; function addHeader($h){} function setOutput($s){$this->result=json_decode($s,true);}};
+$m=new class {
+    public $drafts=[], $desc='&lt;p&gt;Notebook with lined pages&lt;/p&gt;';
+    function ensureSchema(){}
+    function getProductContext($id){return ['name'=>'Notebook','model'=>'N','description'=>$id===1?$this->desc:'Another description'];}
+    function addLog(...$args){}
+    function isDuplicate($id,$text){return false;}
+    function addDraft($draft){$this->drafts[]=$draft;}
 };
-$c->request = new Request();
-$c->request->server['REQUEST_METHOD'] = 'POST';
-$c->session = (object)array('data'=>array('rw_csrf'=>'session-token'));
-$c->db = new FixtureDb();
-$setup = new ReflectionMethod($c,'ensureEditorialTable');
-$setup->setAccessible(true);
-$setup->invoke($c);
-$c->response = new class {
-    public $result;
-    function addHeader($value) {}
-    function setOutput($json) {$this->result=json_decode($json,true);}
-};
-$c->config = new class { function get($key) {return $key === 'config_language_id' ? 1 : null;} };
-$c->load = new class { function model($route) {} };
-$c->model_setting_setting = new class {
-    function getSetting($key) {return array();}
-    function editSetting($key,$data) {}
-};
-$c->model_catalog_review = new class {
-    public $writes = array();
-    function addReview($data) {$this->writes[]=$data;return 99;}
-};
-$c->user->allow=false;
-check(!$c->runAction('generate')['ok'], 'Permission required');
-$c->user->allow=true;
-check(!$c->runAction('generate',['csrf'=>'wrong'])['ok'], 'CSRF required');
-check(!$c->runAction('generate',['consent'=>0])['ok'], 'External processing consent required');
-check(!$c->runAction('generate',['language_id'=>2])['ok'] && !$c->sent, 'Empty translation skipped before AI request');
-$c->reply = '{"review":"A false claim","evidence":"200 blank pages"}';
-check(!$c->runAction('generate')['ok'], 'Reject an invented source quote');
-$c->reply = json_encode(['review'=>str_repeat('test ',36),'evidence'=>'80 lined pages']);
-check(!$c->runAction('generate')['ok'], 'Reject overlong review');
-$c->reply = json_encode(['review'=>"The 80 lined pages suit short notes, and the pocket keeps receipts together.",'evidence'=>'80 lined pages']);
-$draft = $c->runAction('generate');
-check($draft['ok'] && !$draft['published'], 'Store a private draft');
-check(end($c->sent)['description'] === 'This notebook has 80 lined pages & a pocket.', 'Send only the selected product with clean description');
-check(!$c->runAction('publish',['version'=>$draft['version'],'body'=>$draft['body']])['ok'], 'Require fact check');
-$edit = $c->runAction('edit',['version'=>$draft['version'],'body'=>"It's a tidy option for notes & receipts."]);
-check($edit['ok'], 'Save an edit');
-check(!$c->runAction('publish',['version'=>$draft['version'],'body'=>$draft['body'],'verified'=>1])['ok'], 'Reject stale draft');
-$live = $c->runAction('publish',['version'=>$edit['version'],'body'=>$edit['body'],'verified'=>1]);
-check($live['ok'] && $live['published'] && !$c->model_catalog_review->writes, 'Publish separately from native customer reviews');
-check(!$c->runAction('generate',['version'=>$live['version']])['ok'], 'Do not overwrite published text');
-$hidden = $c->runAction('hide',['version'=>$live['version']]);
-check($hidden['ok'] && !$hidden['published'], 'Hide a published review');
-$c->db->db->exec("UPDATE test_product_description SET description='Changed' WHERE product_id=5 AND language_id=1");
-check(!$c->runAction('publish',['version'=>$hidden['version'],'body'=>$hidden['body'],'verified'=>1])['ok'], 'Reject changed description');
-
-$import = new ReflectionMethod($c,'handleImport');
-$import->setAccessible(true);
-$c->request->post=$c->request->clean(['authentic'=>1,'feedback_source'=>'email','author'=>'Alex "AJ" Smith','feedback_text'=>'A & B say &lt;','rating'=>4,'feedback_date'=>'2025-01-01']);
-$import->invoke($c,5,'Notebook','import_feedback');
-$import->invoke($c,5,'Notebook','import_feedback');
-$rows=$c->db->query('SELECT * FROM test_review_workspace_import')->rows;
-check(count($rows)===1 && $rows[0]['suggestion']==='A & B say &lt;', 'Deduplicate imports and preserve literal entities');
-$revision = new ReflectionMethod($c,'revision');
-$revision->setAccessible(true);
-$c->request->post=$c->request->clean(['revision'=>[1=>$revision->invoke($c,$rows[0])],'edited_text'=>[1=>$rows[0]['suggestion']],'publish_consent'=>1,'import_ids'=>[1]]);
-$import->invoke($c,5,'Notebook','publish_import');
-$write=$c->model_catalog_review->writes[0];
-check($write['text']==='A &amp; B say &amp;lt;' && $write['author']==='Alex &quot;AJ&quot; Smith', 'Encode native review fields once');
-
-$twig = new Twig\Environment(new Twig\Loader\FilesystemLoader($package.'upload/admin/view/template'), ['autoescape'=>false]);
-foreach (['generator','overview','reviews','settings','assistant','composer','preview','drafts'] as $tab) {
-    $html=$twig->render('extension/module/review_workspace.twig',['tab'=>$tab,'goal'=>20,'count'=>4,'product'=>'Test','can_generate'=>true,'module_modify'=>true,'review_access'=>true,'review_modify'=>true,'key_set'=>true,'models'=>[],'csrf'=>'token','imports'=>$rows,'bulk_rows'=>[['product_id'=>1,'name'=>'Sample','description'=>'Sample text']]]);
-    check(substr_count($html,'<div') === substr_count($html,'</div>') && ($tab!=='generator'||strpos($html,'rw-run')!==false), "Render $tab on Twig ".Twig\Environment::VERSION);
+$c->model_extension_module_review_workspace=$m;
+$c->config->enabled=false;
+if (getenv('RW_STREAM_TEST')) {
+    $c->config->enabled=true;
+    $c->run(2,['stream'=>'1']);
+    exit;
 }
-// Exercise index() with the real template, product query and OpenCart URL builder.
-require $oc.'system/library/url.php';
-$c->url = new Url('https://example.invalid/admin/');
-$c->request->get = array();
-$c->request->server['REQUEST_METHOD'] = 'GET';
-$c->request->post = array();
-$c->session->data['user_token'] = 'fixture';
-$c->document = new class {function setTitle($title) {}};
-$c->language = new class {function get($key) {return $key;}};
-$c->model_localisation_language = new class {
-    function getLanguages() {return [['name'=>'English','language_id'=>1]];}
-};
-$c->model_catalog_category = new class {function getCategories($filters) {return []; }};
-$c->load = new class($twig) {
-    private $twig;
-    function __construct($twig) {$this->twig=$twig;}
-    function model($route) {}
-    function controller($route) {return '';}
-    function language($route) {}
-    function view($route,$data) {return $this->twig->render($route.'.twig',$data);}
-};
-$c->response = new class {public $html; function setOutput($html) {$this->html=$html;}};
-$c->index();
-check(strpos($c->response->html, 'Another description.')!==false &&
-    strpos($c->response->html, 'review_workspace/editorial&amp;user_token=fixture')!==false, 'Open admin module directly into bulk generator with product data and AJAX URL');
-$xml = simplexml_load_file($package.'install.xml');
-$controller = file_get_contents($oc.(string)$xml->file['path']);
-check(substr_count($controller, (string)$xml->file->operation->search) === 1, 'OCMOD search matches exactly once');
+check(!$c->run(1)['ok'],'Reject generation when disabled');
+$c->config->enabled=true;
+check(!$c->run(1,['csrf'=>'bad'])['ok'],'Check token');
+check(!$c->run(6)['ok'],'Limit each provider request');
+check(!$c->run(2,['product_id'=>2])['ok'],'Reject quote from another product');
+foreach (['wrong','mixed','model','short','changed'] as $mode) {
+    $c->mode=$mode;
+    check(!$c->run(3)['ok'] && !$m->drafts,'Reject entire response: '.$mode);
+}
+$c->mode='';
+$m->desc='';
+check(!$c->run(2)['ok'],'Skip empty description');
+$m->desc=str_repeat('sample ',250).'lined pages';
+foreach ([1,5,10,11,12,13,14,15,37,100] as $total) {
+    $m->drafts=[];
+    $source='';
+    for ($n=$total;$n>0;$n-=5) {
+        $r=$c->run(min($n,5),['source'=>$source]);
+        if (!$r['ok']) throw new RuntimeException($r['error']);
+        $source=$r['source'];
+    }
+    check(count($m->drafts)===$total && $r['product_id']===1 && $r['batch_id']==='abcdef1234','Queue '.$total);
+}
+$m->desc='New product with lined pages';
+check(!$c->run(1,['source'=>$source])['ok'],'Stop stale batch');
+$c->mode='capacity';
+$failure=$c->run(1);
+check($failure['retry'] && $failure['wait']===30,'Back off on 429');
+check(!$c->run(1,['attempt'=>2])['retry'],'Stop after third attempt');
+$c->mode='key';
+check(!$c->run(1)['retry'],'Do not retry invalid key');
+check(isset($c->session->data['rw_health']['until']['vendor/test:free']), 'Failed named route enters cooldown');
+unset($c->session->data['rw_health']);
+$c->mode='recover';
+check($c->run(1,['attempt'=>1])['route']==='vendor/test:free','Recover via discovered free model');
+check($c->run(1)['route']==='vendor/test:free','Reuse healthy model');
+$twig=new Twig\Environment(new Twig\Loader\FilesystemLoader($package.'upload/admin/view/template'), ['autoescape'=>false]);
+foreach (['dashboard','generator','drafts','reviews','genuine','settings','logs'] as $tab) {
+    $html=$twig->render('extension/module/review_workspace.twig',['tab'=>$tab,'max_per_product'=>5,'key_set'=>true,'can_modify'=>true,'token'=>'sample','csrf'=>'sample']);
+    check(strlen($html)>500,'Render '.$tab);
+    if ($tab==='generator') check(strpos($html,'max="100"')!==false && strpos($html,'Start manual queue')!==false,'Queue controls');
+    if (!empty($argv[3])) {
+        preg_match_all('~<script>(.*?)</script>~s',$html,$matches);
+        file_put_contents($argv[3].'/'.$tab.'.js',implode("\n",$matches[1]));
+    }
+}
+
+$c->session->data['user_token']='demo';
+$c->url=new class {function link($route,$args,$secure){return 'index.php?route='.$route.'&amp;'.$args;}};
+$route='common/dashboard';
+$data=[];
+$html='<div id="content"><div class="pull-right"></div></div>';
+$c->dashboardLink($route,$data,$html);
+$c->dashboardLink($route,$data,$html);
+check(substr_count($html,'id="rw-dashboard"')===1 && strpos($html,'&amp;user_token=demo')!==false,'Generate one dashboard link');
+$c->user=new class {function hasPermission($type,$route){return false;}};
+$html='<div id="content"></div>';
+$c->dashboardLink($route,$data,$html);
+check(strpos($html,'rw-dashboard')===false,'Hide shortcut without access');

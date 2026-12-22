@@ -1,206 +1,528 @@
 {{ header }}{{ column_left }}
-<div id="content"><div class="page-header"><div class="container-fluid"><div class="pull-right"><a class="btn btn-default" href="{{ reviews_url|escape }}"><i class="fa fa-list"></i> Native reviews</a> <a class="btn btn-primary" href="{{ base_url|escape }}&amp;tab=settings"><i class="fa fa-cog"></i> OpenRouter settings</a></div><h1>Review Workspace Pro <small>3.5</small></h1><p class="text-muted">Product descriptions · Editorial reviews · Customer feedback</p></div></div>
-<div class="container-fluid" id="rw-workspace">
-<style>#rw-workspace .rw-stat{padding:18px;border:1px solid #dce3eb;border-radius:5px;background:#fff;margin-bottom:15px}#rw-workspace .rw-stat strong{display:block;font-size:28px;color:#263b50}#rw-workspace .rw-nav{margin:15px 0 20px}#rw-workspace .rw-product{font-size:18px;overflow-wrap:break-word}#rw-workspace .rw-copy{white-space:pre-wrap;overflow-wrap:break-word}#rw-workspace .rw-actions{margin-top:12px}#rw-workspace .panel-heading{font-weight:600}#rw-workspace .rw-spaced{margin-bottom:15px}</style>
-{% if message %}<div class="alert alert-info" role="status">{{ message|escape }}</div>{% endif %}
-{% if tab != 'generator' %}
-<div class="panel panel-default"><div class="panel-heading"><i class="fa fa-search"></i> Product workspace</div><div class="panel-body">
-<form action="index.php" method="get" class="rw-spaced"><input type="hidden" name="route" value="extension/module/review_workspace"><input type="hidden" name="user_token" value="{{ token|escape }}"><input type="hidden" name="tab" value="{{ tab|escape }}"><div class="input-group"><input class="form-control" name="q" value="{{ term|escape }}" placeholder="Search by product name" aria-label="Product name"><span class="input-group-btn"><button class="btn btn-primary">Search</button></span></div></form>
-<label for="rw-select">Choose product (up to 40 matches)</label><select id="rw-select" class="form-control"><option value="">Select a product…</option>{% for item in results %}<option value="{{ item.url|escape }}">{{ item.name|escape }} ({{ item.model|escape }})</option>{% endfor %}</select>
-{% if product %}<p class="rw-product rw-actions"><strong>{{ product|escape }}</strong></p>{% endif %}</div></div>
-<div class="row"><div class="col-sm-3"><div class="rw-stat">Published<strong>{{ count }}</strong><span class="text-muted">Selected product</span></div></div><div class="col-sm-3"><div class="rw-stat">Awaiting review<strong>{% if review_access %}{{ pending }}{% else %}—{% endif %}</strong><span class="text-muted">Moderation queue</span></div></div><div class="col-sm-3"><div class="rw-stat">Review goal<strong>{{ goal }}</strong><span class="text-muted">Internal target</span></div></div><div class="col-sm-3"><div class="rw-stat">OpenRouter<strong style="font-size:20px">{% if key_set %}Configured{% else %}Not configured{% endif %}</strong><span class="text-muted">{% if model == 'openrouter/free' %}Automatic free{% elseif model == 'openrouter/auto' %}Smart routing{% else %}{{ model|escape }}{% endif %}</span></div></div></div>
-{% endif %}
-<ul class="nav nav-tabs rw-nav" aria-label="Workspace sections">{% for key,label in {'generator':'Bulk AI Reviews','overview':'Overview','reviews':'Review Manager','assistant':'AI Assistant','composer':'Review Composer','drafts':'Editing Archive','preview':'Layout Preview','settings':'OpenRouter Settings'} %}<li{% if tab == key %} class="active"{% endif %}><a href="{{ base_url|escape }}&amp;tab={{ key }}">{{ label }}</a></li>{% endfor %}</ul>
-{% if tab == 'generator' %}
-<div class="panel panel-default" id="rw-generator">
-  <div class="panel-heading"><i class="fa fa-pencil-square-o"></i> Bulk AI product reviews</div>
-  <div class="panel-body">
-  {% if not can_generate %}
-    <p>Module access, module modify and product access permissions are required. Check database CREATE permission if the table is unavailable.</p>
-  {% else %}
-    <p>Generate one short editorial review per product in the selected catalog language. Drafts stay private until approved. Published text appears under the description with the label <strong>AI-generated product review</strong> and has no star rating.</p>
-    {% if not storefront_active %}<p class="text-muted">Storefront display is disabled until the first publication. Refresh Modifications after installing this extension.</p>{% endif %}
-    <form action="index.php" method="get" class="row rw-spaced">
-      <input type="hidden" name="route" value="extension/module/review_workspace">
-      <input type="hidden" name="user_token" value="{{ token|escape }}">
-      <input type="hidden" name="tab" value="generator">
-      <div class="col-sm-4"><label for="rw-search">Product name or model</label><input class="form-control" id="rw-search" name="rw_search" value="{{ bulk_search|escape }}"></div>
-      <div class="col-sm-4"><label for="rw-category">Category and subcategories</label>
-        <select class="form-control" id="rw-category" name="rw_category"><option value="0">All categories</option>
-        {% for c in categories %}<option value="{{ c.category_id }}"{% if c.category_id == bulk_category %} selected{% endif %}>{{ c.name|escape }}</option>{% endfor %}
-        </select>
+<div id="content">
+  <div class="page-header">
+    <div class="container-fluid">
+      <div class="pull-right">
+        <form method="post" style="display:inline-block;margin-right:12px">
+          <input type="hidden" name="csrf" value="{{ csrf|e }}">
+          <input type="hidden" name="rw_action" value="toggle_status">
+          <input type="hidden" name="enabled" value="{{ enabled ? '0' : '1' }}">
+          <strong>Module {{ enabled ? 'enabled' : 'disabled' }}</strong>
+          <button id="rw-toggle" type="submit" class="btn btn-sm {{ enabled ? 'btn-default' : 'btn-success' }}"{% if not can_modify %} disabled{% endif %}>{{ enabled ? 'Disable' : 'Enable' }}</button>
+        </form>
+        <span class="label label-{{ status_class }}" style="font-size:13px;padding:7px 10px">AI connection: {{ status_label|e }}</span>
       </div>
-      <div class="col-sm-2"><label for="rw-language">Language</label>
-        <select class="form-control" id="rw-language" name="rw_language">
-          {% for lang in languages %}<option value="{{ lang.language_id }}"{% if lang.language_id == bulk_language %} selected{% endif %}>{{ lang.name|escape }}</option>{% endfor %}
-        </select>
-      </div>
-      <div class="col-sm-2"><br><button class="btn btn-default btn-block">Filter products</button></div>
-    </form>
-    {% if not key_set %}<div class="alert alert-warning"><a href="{{ base_url|escape }}&amp;tab=settings">Save your OpenRouter API key</a> to start generating reviews.</div>{% endif %}
-    <p>Model <strong>{{ model|escape }}</strong> · {% if allow_paid %}Paid requests enabled{% else %}Free requests only{% endif %} · Up to 25 products per page</p>
-    <div class="checkbox"><label><input type="checkbox" id="rw-send"> Send the selected product names and descriptions to OpenRouter. Regenerating replaces the selected unpublished drafts.</label></div>
-    <button type="button" class="btn btn-primary" id="rw-run"{% if not key_set %} disabled{% endif %}>Generate selected drafts</button>
-    <button type="button" class="btn btn-default" id="rw-stop" disabled>Stop after current product</button>
-    <span role="status" id="rw-progress"></span>
-    <p class="help-block">Check each draft against the quoted passage and the full description. Save your edits before publishing. Hide a published review before regenerating it.</p>
-    <div class="table-responsive">
-      <table class="table table-bordered table-hover" id="rw-products">
-        <thead><tr>
-          <th><input type="checkbox" id="rw-check" aria-label="Select eligible products on page"></th>
-          <th style="width:29%">Product and description</th><th style="width:43%">Short review and supporting passage</th><th>Publication</th>
-        </tr></thead>
-        <tbody>
-        {% for row in bulk_rows %}
-          <tr data-id="{{ row.product_id }}" data-version="{{ row.version_id|escape }}" data-ready="{% if row.description %}1{% else %}0{% endif %}">
-            <td><input type="checkbox" class="rw-pick" aria-label="Select product {{ row.product_id }}"{% if not row.description or row.published %} disabled{% endif %}></td>
-            <td><strong>{{ row.name|escape }}</strong><br><small>#{{ row.product_id }} · {{ row.model|escape }}</small>
-              {% if row.description %}<details><summary>Read description</summary><div class="rw-copy" style="max-height:180px;overflow:auto">{{ row.description|escape }}</div></details>{% else %}<p class="text-warning">{% if row.too_long %}Over 12,000 characters{% else %}Description required{% endif %}</p>{% endif %}
-            </td>
-            <td>
-              <textarea class="form-control rw-body" aria-label="Review for product {{ row.product_id }}" rows="3" maxlength="240"{% if not row.version_id or row.published or row.stale %} disabled{% endif %}>{{ row.body|escape }}</textarea>
-              <div class="text-muted rw-copy rw-evidence">{{ row.evidence|escape }}</div>
-            </td>
-            <td>
-              <p class="rw-state">{% if row.stale %}Description changed · hidden{% elseif row.published %}Published{% elseif row.version_id %}Private draft{% else %}No draft{% endif %}</p>
-              <button class="btn btn-default btn-sm" data-op="edit"{% if not row.version_id or row.published or row.stale %} disabled{% endif %}>Save edit</button>
-              <button class="btn btn-success btn-sm" data-op="publish"{% if not row.version_id or row.published or row.stale %} disabled{% endif %}>Publish</button>
-              <button class="btn btn-warning btn-sm" data-op="hide"{% if not row.published %} disabled{% endif %}>Hide</button>
-              <div class="text-danger rw-error" role="alert"></div>
-            </td>
-          </tr>
-        {% else %}<tr><td colspan="4">No matching products in this language.</td></tr>{% endfor %}
-        </tbody>
-      </table>
+      <h1>Review Workspace Pro <small>AI-powered review management</small></h1>
     </div>
-    {% if bulk_page > 1 %}<a class="btn btn-default" href="{{ bulk_url|escape }}{{ bulk_page - 1 }}">Previous</a>{% endif %}
-    Page {{ bulk_page }}
-    {% if bulk_more %}<a class="btn btn-default" href="{{ bulk_url|escape }}{{ bulk_page + 1 }}">Next</a>{% endif %}
-    <div id="rw-endpoint" data-url="{{ bulk_post|escape }}" data-csrf="{{ csrf|escape }}" data-language="{{ bulk_language }}" data-enabled="{{ key_set ? '1' : '0' }}"></div>
-    <script src="view/javascript/review_workspace_35.js"></script>
-  {% endif %}
   </div>
-</div>
-{% elseif tab == 'overview' %}<div class="row"><div class="col-md-6"><div class="panel panel-default"><div class="panel-heading">Review goals</div><div class="panel-body">{% if product %}<p>{{ max(0,goal-count) }} remaining toward your internal goal.</p><form method="post"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><label for="rw-goal">Target genuine reviews</label><div class="input-group"><input id="rw-goal" class="form-control" type="number" name="goal" min="1" max="10000" required value="{{ goal }}"><span class="input-group-btn"><button class="btn btn-primary">Save goal</button></span></div></form>{% else %}<p>Select a product to manage goals.</p>{% endif %}</div></div></div><div class="col-md-6"><div class="panel panel-default"><div class="panel-heading">Recommended workflow</div><div class="panel-body"><p>Collect genuine customer feedback, review it for relevance and privacy, and approve it using OpenCart's native review editor.</p><a class="btn btn-primary" href="{{ base_url|escape }}&amp;tab=reviews">Review queue</a> <a class="btn btn-default" href="{{ base_url|escape }}&amp;tab=assistant">AI assistant</a></div></div></div></div>
-{% elseif tab == 'settings' %}
-<div class="row"><div class="col-md-7"><div class="panel panel-default"><div class="panel-heading"><i class="fa fa-cog"></i> OpenRouter configuration</div><div class="panel-body">
-<div class="alert {% if key_set %}alert-success{% else %}alert-warning{% endif %}">{% if key_set %}<i class="fa fa-check-circle"></i> API key stored in database. For security the input below remains blank.{% else %}No API key saved. Enter your key and click Save settings.{% endif %}</div>
-<form method="post" autocomplete="off"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><input type="hidden" name="rw_action" value="settings">
-<div class="form-group"><label>API base URL (fixed)</label><input class="form-control" readonly value="{{ api_base|escape }}"><p class="help-block">Authentication: static API key, Authorization: Bearer (server-side only).</p></div>
-<div class="form-group"><label for="rw-key">API key</label><div class="input-group"><input id="rw-key" class="form-control" type="password" name="api_key" autocomplete="new-password" placeholder="{% if key_set %}Saved — leave blank to keep{% else %}sk-or-v1-...{% endif %}"><span class="input-group-btn"><button id="rw-show" type="button" class="btn btn-default">Show / hide</button></span></div></div>
-<div class="form-group"><label for="rw-routing">Model routing</label><select id="rw-routing" class="form-control" name="model"><option value="openrouter/free"{% if model == 'openrouter/free' %} selected{% endif %}>Automatic Free — free models only</option><option value="openrouter/auto"{% if model == 'openrouter/auto' %} selected{% endif %}>Automatic Smart — may incur charges</option>{% if model != 'openrouter/free' and model != 'openrouter/auto' and models[model] is not defined %}<option value="{{ model|escape }}" selected>{{ model|escape }} (saved; refresh model list)</option>{% endif %}{% for item in models %}<option value="{{ item.id|escape }}"{% if item.id == model %} selected{% endif %}>{% if item.free %}[Free text tokens]{% else %}[May charge]{% endif %} {{ item.name|escape }} — {{ item.id|escape }}</option>{% endfor %}</select><p class="help-block">Free routing is recommended. Fetch models after saving the key. Pricing and availability may change; no paid fallback is configured.</p></div>
-<div class="checkbox"><label><input type="checkbox" name="allow_paid" value="1"{% if allow_paid %} checked{% endif %}> Allow paid OpenRouter requests. Leave unchecked to use openrouter/free or models ending in :free.</label></div>
-<div class="checkbox"><label><input type="checkbox" name="clear_key" value="1"> Remove stored key</label></div><button class="btn btn-primary"><i class="fa fa-save"></i> Save settings</button><p class="help-block">Key stored in OpenCart settings, not encrypted at rest. Protect backups.</p></form></div></div></div>
-<div class="col-md-5"><div class="panel panel-default"><div class="panel-heading"><i class="fa fa-plug"></i> Connection &amp; model discovery</div><div class="panel-body">
-{% if connection %}<div class="alert alert-success">Last test passed (this session)<br>Model: {{ connection.model|escape }}<br>{{ connection.time|escape }}</div>{% else %}<div class="alert alert-info">Current configuration not tested in this session.</div>{% endif %}
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><button name="rw_action" value="test" class="btn btn-success btn-block"{% if not key_set %} disabled{% endif %}><i class="fa fa-check"></i> Test AI connection</button><p class="help-block">Sends a small text completion using the saved model. Paid models may incur charges.</p><button name="rw_action" value="fetch_models" class="btn btn-default btn-block"{% if not key_set %} disabled{% endif %}><i class="fa fa-refresh"></i> Fetch available models</button><p class="help-block">Uses your account-filtered model list. {{ models|length }} models in the OpenCart cache. Select a model on the left and save.</p></form><hr><p>Connect timeout: 5 seconds<br>Request timeout: 30 seconds<br>Concurrent requests: 1</p><p>No automatic calls on page load or storefront visits.</p></div></div></div></div>
-{% elseif tab == 'reviews' %}<div class="panel panel-default"><div class="panel-heading">Review moderation</div><div class="panel-body">{% if not review_access %}<p>Catalog review access permission is required.</p>{% elseif not product %}<p>Select a product above.</p>{% else %}<div class="btn-group rw-spaced">{% for key,label in {'pending':'Pending','published':'Published','all':'All'} %}<a class="btn {% if review_filter == key %}btn-primary{% else %}btn-default{% endif %}" href="{{ base_url|escape }}&amp;tab=reviews&amp;review_filter={{ key }}">{{ label }}</a>{% endfor %}</div><p>Inspect genuine submissions before publishing. Disabled reviews may include previously rejected entries.</p><form method="post"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><div class="table-responsive"><table class="table table-bordered table-hover"><thead><tr><th><input type="checkbox" class="rw-all" aria-label="Select all"></th><th>Author</th><th>Feedback</th><th>Rating</th><th>Status / date</th><th>Action</th></tr></thead><tbody>{% for item in review_rows %}<tr><td><input type="checkbox" name="review_ids[]" value="{{ item.review_id }}" aria-label="Select review"></td><td>{{ item.author|escape }}</td><td class="rw-copy">{{ item.text|escape }}</td><td>{{ item.rating }}/5</td><td>{% if item.status %}<span class="label label-success">Published</span>{% else %}<span class="label label-warning">Disabled</span>{% endif %}<br>{{ item.date_added|escape }}</td><td>{% if review_modify %}<a class="btn btn-primary btn-sm" href="{{ item.url|escape }}">Inspect / approve</a>{% else %}Read only{% endif %}</td></tr>{% else %}<tr><td colspan="6">No reviews in this view.</td></tr>{% endfor %}</tbody></table></div>{% if review_modify %}<div class="checkbox"><label><input type="checkbox" name="authentic" value="1" required> For approval or AI editing, I confirm the reviews are genuine and any AI processing is authorized. Remove sensitive data before AI editing. Disabling does not require this confirmation.</label></div><button class="btn btn-success" name="rw_action" value="approve_selected">Approve selected</button> <button class="btn btn-default" name="rw_action" value="disable_selected" formnovalidate>Disable selected</button> <button class="btn btn-primary" name="rw_action" value="draft_selected">AI edit selected (max 5)</button>{% endif %}</form><div class="rw-actions">{% if review_page > 1 %}<a class="btn btn-default" href="{{ base_url|escape }}&amp;tab=reviews&amp;review_filter={{ review_filter }}&amp;review_page={{ review_page-1 }}">Previous</a>{% endif %} Page {{ review_page }} {% if review_more %}<a class="btn btn-default" href="{{ base_url|escape }}&amp;tab=reviews&amp;review_filter={{ review_filter }}&amp;review_page={{ review_page+1 }}">Next</a>{% endif %}</div>{% endif %}</div></div>
-{% elseif tab == 'assistant' %}<div class="panel panel-default"><div class="panel-heading">AI feedback assistant</div><div class="panel-body">{% if not product %}<p>Select a product first.</p>{% elseif not key_set %}<p>Configure your OpenRouter key first.</p><a class="btn btn-primary" href="{{ base_url|escape }}&amp;tab=settings">Configure OpenRouter</a>{% else %}<p>Paste up to five genuine comments, one per line. Remove personal information. The assistant preserves facts and sentiment; suggestions are not published.</p><form method="post"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><input type="hidden" name="rw_action" value="polish"><label for="rw-source">Original customer feedback</label><textarea id="rw-source" class="form-control" name="source" rows="5" maxlength="5000" required>{{ source|escape }}</textarea><div class="checkbox"><label><input type="checkbox" name="authentic" value="1" required> Genuine, anonymized feedback authorized for AI processing.</label></div><button class="btn btn-primary"><i class="fa fa-magic"></i> Generate editing suggestions</button></form>{% for item in suggestions %}<hr><div class="row"><div class="col-md-6"><strong>Original</strong><p class="rw-copy">{{ item.original|escape }}</p></div><div class="col-md-6"><label>Editable suggestion — obtain customer approval</label><textarea class="form-control" rows="4">{{ item.suggestion|escape }}</textarea></div></div>{% endfor %}{% endif %}</div></div>
-{% elseif tab == 'composer' %}
-<div class="panel panel-default"><div class="panel-heading"><i class="fa fa-envelope"></i> Review Composer &amp; Import Manager</div><div class="panel-body">
-{% if not product %}<p>Select a product above.</p>{% elseif not review_modify or not review_access or not module_modify %}<p>Module modify permission and catalog review access and modify permissions are required.</p>{% else %}
-<p>Import genuine feedback received by email, WhatsApp or other channels. Enter the customer-authorized display name, actual rating and feedback date. No invented ratings or experiences.</p>
-<form method="post"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><input type="hidden" name="rw_action" value="import_feedback">
-<div class="row"><div class="col-md-4"><label>Author</label><input class="form-control" name="author" maxlength="64" placeholder="Authorized display name"></div><div class="col-md-4"><label>Customer rating</label><select class="form-control" name="rating"><option value="">Choose actual rating</option>{% for n in 1..5 %}<option value="{{ n }}">{{ n }} / 5</option>{% endfor %}</select></div><div class="col-md-4"><label>Feedback date</label><input type="date" class="form-control" name="feedback_date"></div></div>
-<div class="form-group"><label>Feedback source</label><select class="form-control" name="feedback_source"><option value="email">Email</option><option value="whatsapp">WhatsApp</option><option value="other">Other authorized source</option></select></div>
-<div class="form-group"><label>Original feedback (remove personal or sensitive information)</label><textarea class="form-control" name="feedback_text" rows="4" maxlength="4000"></textarea></div>
-<details><summary>Bulk import from spreadsheet (optional)</summary><p>Paste up to 20 rows without headers, using four tab-separated columns: Author, Rating, YYYY-MM-DD, Feedback. Bulk rows replace the single-entry fields above. Up to 5 rows if AI is selected.</p><textarea class="form-control" name="bulk_feedback" rows="6" maxlength="12000" placeholder="Paste spreadsheet rows here"></textarea></details>
-<div class="checkbox"><label><input type="checkbox" name="authentic" value="1" required> I confirm these are genuine customer submissions and I have permission to publish them.</label></div>
-<div class="checkbox"><label><input type="checkbox" name="use_ai" value="1"{% if not key_set %} disabled{% endif %}> Automatically edit new entries with OpenRouter after saving (up to 5 entries, 5000 bytes total). Suggestions require approval.</label></div><div class="checkbox"><label><input type="checkbox" name="ai_consent" value="1"> Feedback is anonymized and authorized for external AI processing.</label></div>
-<button class="btn btn-primary"><i class="fa fa-plus"></i> Save to moderation queue</button></form></div></div>
-<div class="panel panel-default">
-  <div class="panel-heading">Imported feedback</div>
-  <div class="panel-body">
-    <div class="btn-group rw-spaced">
-      <a href="{{ base_url|escape }}&amp;tab=composer" class="btn {% if not history %}btn-primary{% else %}btn-default{% endif %}">Pending</a>
-      <a href="{{ base_url|escape }}&amp;tab=composer&amp;history=1" class="btn {% if history %}btn-primary{% else %}btn-default{% endif %}">History</a>
+  <div class="container-fluid" id="rw-workspace">
+    <style>
+      #rw-workspace .rw-stat{padding:16px;border:1px solid #dce3eb;border-radius:4px;background:#fff;margin-bottom:15px}
+      #rw-workspace .rw-stat strong{display:block;font-size:26px;color:#263b50}
+      #rw-workspace .rw-chip{display:inline-block;margin:0 6px 6px 0;padding:4px 8px;border:1px solid #cfd8e3;border-radius:3px;background:#f5f8fb}
+      #rw-workspace .rw-chip a{margin-left:6px;color:#c0392b;cursor:pointer}
+      #rw-workspace .rw-text{white-space:pre-wrap;overflow-wrap:break-word;max-width:520px}
+      #rw-workspace .rw-bar{height:14px;background:#1e91cf;border-radius:2px}
+      #rw-workspace .rw-results{position:absolute;z-index:20;background:#fff;border:1px solid #cfd8e3;max-height:240px;overflow:auto;width:100%}
+      #rw-workspace .rw-results a{display:block;padding:6px 10px;cursor:pointer}
+      #rw-workspace .rw-results a:hover{background:#eef5fb}
+      #rw-workspace .rw-nav{margin-bottom:20px}
+    </style>
+
+    {% if message %}<div class="alert alert-{{ message_type }}" role="status">{{ message|e }}</div>{% endif %}
+    {% for err in import_errors %}<div class="alert alert-warning">{{ err|e }}</div>{% endfor %}
+
+    <ul class="nav nav-tabs rw-nav">
+      {% for t in tabs %}<li{% if t.active %} class="active"{% endif %}><a href="{{ t.url|e }}">{{ t.name|e }}</a></li>{% endfor %}
+    </ul>
+
+    {# ===================== DASHBOARD ===================== #}
+    {% if tab == 'dashboard' %}
+    <div class="row">
+      <div class="col-sm-3"><div class="rw-stat">Total reviews (native)<strong>{{ stats.total }}</strong></div></div>
+      <div class="col-sm-3"><div class="rw-stat">Published<strong>{{ stats.published }}</strong></div></div>
+      <div class="col-sm-3"><div class="rw-stat">Pending<strong>{{ stats.pending }}</strong></div></div>
+      <div class="col-sm-3"><div class="rw-stat">Synthetic drafts (separate)<strong>{{ stats.drafts }}</strong></div></div>
     </div>
-    {% if history %}
-      <p>Check native reviews before reconciling any entries left in publishing status.</p>
-    {% else %}
-      <p>Compare the original and final wording. Select one row to save an edit. Only saved text can be published.</p>
-    {% endif %}
-    <form method="post" id="rw-queue">
-      <input type="hidden" name="csrf" value="{{ csrf|escape }}">
-      <div class="table-responsive">
-        <table class="table table-bordered table-hover">
-          <thead><tr>
-            <th>{% if not history %}<input type="checkbox" class="rw-all" aria-label="Select all pending on this page">{% endif %} ID</th>
-            <th>Author / source</th><th>Rating / date</th><th>Original feedback</th><th>Final text</th><th>Status</th>
-          </tr></thead>
-          <tbody>
-          {% for item in imports %}
-            <tr>
-              <td>
-                {% if item.status == 'pending' %}
-                  <input type="checkbox" name="import_ids[]" value="{{ item.import_id }}" aria-label="Select import {{ item.import_id }}">
-                  <input type="hidden" name="revision[{{ item.import_id }}]" value="{{ item.revision|escape }}">
-                {% endif %}
-                #{{ item.import_id }}
-              </td>
-              <td>{{ item.author|escape }}<br>{{ item.source|escape }}</td>
-              <td>{{ item.rating }}/5<br>{{ item.feedback_date|escape }}</td>
-              <td class="rw-copy">{{ item.original_text|escape }}</td>
-              <td>
-                {% if item.status == 'pending' %}
-                  <textarea class="form-control" rows="4" name="edited_text[{{ item.import_id }}]" aria-label="Final text for import {{ item.import_id }}" maxlength="5000">{{ item.suggestion|escape }}</textarea>
-                {% else %}
-                  <div class="rw-copy">{{ item.suggestion|escape }}</div>
-                {% endif %}
-              </td>
-              <td>{{ item.status|escape }}{% if item.review_id %}<br>Review #{{ item.review_id }}{% endif %}</td>
-            </tr>
-          {% else %}
-            <tr><td colspan="6">No entries on this page.</td></tr>
+    <div class="row">
+      <div class="col-md-6">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-bar-chart"></i> Published rating distribution</div><div class="panel-body">
+          {% for b in bars %}
+          <div class="row" style="margin-bottom:6px"><div class="col-xs-2">{{ b.star }} <i class="fa fa-star text-warning"></i></div><div class="col-xs-8"><div class="rw-bar" style="width:{{ b.pct }}%"></div></div><div class="col-xs-2 text-right">{{ b.count }}</div></div>
           {% endfor %}
-          </tbody>
-        </table>
+        </div></div>
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-money"></i> AI usage (last 30 days)</div><div class="panel-body">
+          <p>Requests: <strong>{{ usage.calls }}</strong> &middot; Prompt tokens: <strong>{{ usage.tin }}</strong> &middot; Completion tokens: <strong>{{ usage.tout }}</strong> &middot; Cost reported by OpenRouter: <strong>${{ usage.cost }}</strong></p>
+          <p class="text-muted">Model: {{ model|e }}. Paid models are {% if allow_paid %}<strong>enabled</strong>{% else %}disabled{% endif %}.</p>
+        </div></div>
       </div>
-      {% if not history and imports %}
-        <button name="rw_action" value="edit_import" class="btn btn-default">Save edited text (one row)</button>
-        <button name="rw_action" value="reject_import" class="btn btn-danger" onclick="return confirm('Reject selected entries?')">Reject selected</button>
-        <hr>
-        <h4>Auto AI editing</h4>
-        <p>Send up to five unedited originals and the product name to OpenRouter. Suggestions stay pending. Saved edits are protected.</p>
-        <div class="checkbox"><label><input type="checkbox" name="ai_consent" value="1"> I removed personal information and have permission for external AI processing.</label></div>
-        <button name="rw_action" value="ai_import" class="btn btn-primary"{% if not key_set %} disabled{% endif %}>AI edit selected originals</button>
-        {% if not key_set %}<a href="{{ base_url|escape }}&amp;tab=settings">Configure OpenRouter</a>{% endif %}
-        <hr>
-        <div class="checkbox"><label><input type="checkbox" name="publish_consent" value="1"> I verified the saved wording against the original and obtained customer approval for any changes.</label></div>
-        <button name="rw_action" value="publish_import" class="btn btn-success" onclick="return confirm('Publish the selected saved reviews on the storefront?')">Approve and publish selected</button>
-      {% endif %}
-    </form>
-    <div class="rw-actions">
-      {% set queue_url = base_url ~ '&tab=composer&history=' ~ (history ? '1' : '0') ~ '&import_page=' %}
-      {% if import_page > 1 %}<a class="btn btn-default" href="{{ queue_url|escape }}{{ import_page - 1 }}">Previous</a>{% endif %}
-      Page {{ import_page }}
-      {% if import_more %}<a class="btn btn-default" href="{{ queue_url|escape }}{{ import_page + 1 }}">Next</a>{% endif %}
+      <div class="col-md-6">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-shield"></i> How this extension keeps things honest</div><div class="panel-body">
+          <ul>
+            <li>AI drafts stay private until approved. Only the labeled editorial text appears in the product Reviews tab. Sample authors, dates and ratings stay private. Older drafts without source checks need regeneration.</li>
+            <li>Only genuine customer feedback you import is written to the native reviews, always as <strong>pending</strong>, with the real author and date.</li>
+          <li>Approved AI editorials appear separately in the Reviews tab. Customer ratings are unchanged.</li>
+          </ul>
+        </div></div>
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-history"></i> Recent activity</div>
+          <table class="table table-condensed"><tbody>
+          {% for l in recent %}<tr><td>{{ l.date_added|e }}</td><td>{{ l.action|e }}</td><td>{{ l.detail|e }}</td></tr>{% else %}<tr><td class="text-muted">No activity yet.</td></tr>{% endfor %}
+          </tbody></table>
+        </div>
+      </div>
     </div>
+
+    {# ===================== GENERATOR ===================== #}
+    {% elseif tab == 'generator' %}
+    <div class="alert alert-info">AI drafts stay private until approved. Only the labeled editorial text appears in the product Reviews tab. Sample authors, dates and ratings stay private. Older drafts without source checks need regeneration.</div>
+    {% if not key_set %}<div class="alert alert-danger">Save your OpenRouter API key in <a href="{{ tabs[5].url|e }}">OpenRouter Settings</a> first.</div>{% endif %}
+    <div class="alert alert-info"><a class="pull-right btn btn-default btn-xs" href="{{ tabs[6].url|e }}" target="_blank" rel="noopener">Open AI diagnostics</a>Manual queue only. Each run sends selected product names, models and descriptions to OpenRouter. Free routing retries temporary failures up to twice. Check the drafts against the product before using them.</div>
+    <div class="row">
+      <div class="col-md-6">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-cubes"></i> 1. Choose products</div><div class="panel-body">
+          <div class="form-group" style="position:relative"><label for="rw-search">Search products by name</label>
+            <input type="text" id="rw-search" class="form-control" autocomplete="off" placeholder="Type 2+ characters">
+            <div id="rw-results" class="rw-results" style="display:none"></div></div>
+          <div class="form-group"><label for="rw-cat">Or add a whole category (including subcategories, up to 200 products)</label>
+            <div class="input-group"><select id="rw-cat" class="form-control"><option value="">Select category</option>{% for c in categories %}<option value="{{ c.id }}">{{ c.name|e }}</option>{% endfor %}</select>
+            <span class="input-group-btn"><button type="button" id="rw-addcat" class="btn btn-default">Add</button></span></div></div>
+          <div><strong>Selected: <span id="rw-count">0</span></strong> <a href="#" id="rw-clear" class="pull-right">Clear all</a></div>
+          <div id="rw-chips" style="margin-top:8px;max-height:220px;overflow:auto"></div>
+        </div></div>
+      </div>
+      <div class="col-md-6">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-sliders"></i> 2. Options</div><div class="panel-body">
+          <div class="row">
+            <div class="col-sm-6 form-group"><label for="rw-n">Drafts (1 to 100)</label><input type="number" id="rw-n" min="1" max="100" step="1" value="10" class="form-control"><select id="rw-scope" class="form-control" aria-label="Quantity applies to"><option value="queue">Total across queue</option><option value="each">Per product</option></select><small id="rw-plan"></small></div>
+            <div class="col-sm-6 form-group"><label>Language</label><select id="rw-lang" class="form-control">{% for code,name in languages %}<option value="{{ code }}">{{ name|e }}</option>{% endfor %}</select></div>
+          </div>
+          <div class="row">
+            <div class="col-sm-6 form-group"><label>Lowest rating</label><select id="rw-min" class="form-control"><option>1</option><option>2</option><option selected>3</option><option>4</option><option>5</option></select></div>
+            <div class="col-sm-6 form-group"><label>Highest rating</label><select id="rw-max" class="form-control"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select></div>
+          </div>
+          <div class="row">
+            <div class="col-sm-6 form-group"><label>Review length</label><select id="rw-len" class="form-control"><option value="mixed">Mixed</option><option value="short">Short</option><option value="medium">Medium</option><option value="detailed">Detailed</option></select></div>
+            <div class="col-sm-6 form-group"><label>Writing tone</label><select id="rw-tone" class="form-control"><option value="mixed">Mixed</option><option value="casual">Casual</option><option value="conversational">Conversational</option><option value="professional">Professional</option></select></div>
+          </div>
+          <div class="form-group"><label>Sample date</label>
+            <select id="rw-dmode" class="form-control"><option value="now">Now (generation time)</option><option value="range">Random within a date range</option></select></div>
+          <div class="row" id="rw-range" style="display:none"><div class="col-sm-6 form-group"><label>From</label><input type="date" id="rw-from" class="form-control"></div><div class="col-sm-6 form-group"><label>To</label><input type="date" id="rw-to" class="form-control"></div></div>
+          <p class="text-muted">Authors are generated automatically. Ratings are spread within your range and skew naturally toward higher values. Duplicates (including near-duplicates of existing drafts and native reviews) are skipped.</p>
+          <button type="button" id="rw-run" class="btn btn-primary"{% if not enabled or not can_modify or not key_set %} disabled{% endif %}><i class="fa fa-magic"></i> Start manual queue</button>
+          <button type="button" id="rw-stop" class="btn btn-default" style="display:none">Stop</button>
+        </div></div>
+      </div>
+    </div>
+    <div class="panel panel-default" id="rw-progress-panel" style="display:none"><div class="panel-heading"><i class="fa fa-tasks"></i> Progress and diagnostics</div><div class="panel-body">
+      <style>
+        #rw-progress-panel .rw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin:14px 0}
+        #rw-progress-panel .rw-metrics div{background:#f3f7fa;padding:12px;border-radius:5px;color:#42566a}
+        #rw-progress-panel .rw-metrics b{display:block;color:#153452;font-size:19px}
+        #rw-progress-panel .progress{height:12px;margin:10px 0}
+        #rw-log{background:#142538;color:#d9ecfa;max-height:240px;overflow:auto;white-space:pre-wrap;font-size:12px}
+      </style>
+      <strong id="rw-stage" role="status"></strong><span class="pull-right" id="rw-percent"></span>
+      <div class="progress"><div id="rw-bar" class="progress-bar progress-bar-info" style="width:0%"></div></div>
+      <div id="rw-current"></div>
+      <div class="rw-metrics">
+        <div>Saved<b id="rw-saved"></b></div><div>Duplicates<b id="rw-dups"></b></div>
+        <div>Failed drafts<b id="rw-failed"></b></div><div>Remaining<b id="rw-left"></b></div>
+        <div>Retries<b id="rw-retries"></b></div><div>Elapsed<b id="rw-time"></b></div>
+        <div>Reported tokens<b id="rw-tokens"></b></div>
+      </div>
+      <div id="rw-model" style="margin-bottom:10px"></div>
+      <pre id="rw-log" aria-label="Timestamped queue activity"></pre>
+      <a id="rw-view" class="btn btn-success" style="display:none" href="{{ tabs[2].url|e }}">View synthetic drafts</a>
+    </div></div>
+    <script>
+    (function () {
+      var token = "{{ token|e('js') }}", csrf = "{{ csrf|e('js') }}";
+      var base = 'index.php?route=extension/module/review_workspace';
+      var selected = {}, order = [], stop = false, limit = {{ max_per_product|default(5) }}, running = false;
+      function quantity() {
+        var n = Number($('#rw-n').val());
+        if (!Number.isInteger(n) || n < 1 || n > 100) return 0;
+        return $('#rw-scope').val() === 'each' ? n * order.length : n;
+      }
+      function render() {
+        var box = $('#rw-chips').empty();
+        order.forEach(function (id) {
+          var chip = $('<span class="rw-chip"></span>').text('#' + id + ' ' + selected[id]);
+          $('<a title="Remove">&times;</a>').on('click', function () { if (running) return; delete selected[id]; order = order.filter(function (x) { return x !== id; }); render(); }).appendTo(chip);
+          box.append(chip);
+        });
+        $('#rw-count').text(order.length);
+        var n = quantity(), size = order.length;
+        $('#rw-plan').text(!size ? 'Choose products first.' : !n ? 'Enter an integer from 1 to 100.' : size > n ? 'Choose at most ' + n + ' products.' :
+          n + ' total, ' + Math.floor(n / size) + ' per product' + (n % size ? ', plus one for the first ' + (n % size) : ''));
+        
+      }
+      $('#rw-n,#rw-scope').on('input change', render);
+      render();
+      function add(id, name) { if (!running && !selected[id]) { selected[id] = name; order.push(id); } }
+      var timer = null;
+      $('#rw-search').on('input', function () {
+        var q = $.trim($(this).val()), res = $('#rw-results');
+        clearTimeout(timer);
+        if (q.length < 2) { res.hide(); return; }
+        timer = setTimeout(function () {
+          $.getJSON(base + '/search&user_token=' + token + '&q=' + encodeURIComponent(q), function (rows) {
+            if ($.trim($('#rw-search').val()) !== q) return;
+            res.empty();
+            rows.forEach(function (r) {
+              $('<a></a>').text(r.name + (r.model ? ' (' + r.model + ')' : '')).on('click', function () { add(r.id, r.name); render(); res.hide(); $('#rw-search').val(''); }).appendTo(res);
+            });
+            res.toggle(rows.length > 0);
+          });
+        }, 250);
+      });
+      $('#rw-addcat').on('click', function () {
+        var cid = $('#rw-cat').val();
+        if (!cid) { return; }
+        $.getJSON(base + '/category_products&user_token=' + token + '&category_id=' + encodeURIComponent(cid), function (rows) {
+          rows.forEach(function (r) { add(r.id, r.name); });
+          render();
+        });
+      });
+      $('#rw-clear').on('click', function (e) { e.preventDefault(); if (running) return; selected = {}; order = []; render(); });
+      $('#rw-dmode').on('change', function () { $('#rw-range').toggle($(this).val() === 'range'); });
+      var history = [], wake = null;
+      function line(t) {
+        history.push(new Date().toLocaleTimeString() + '  ' + t);
+        if (history.length > 150) history.shift();
+        var l = $('#rw-log').text(history.join('\n'));
+        l.scrollTop(l[0].scrollHeight);
+      }
+      $('#rw-stop').on('click', function () { stop = true; if (wake) wake(); else line('Stopping after the current request...'); });
+      $('#rw-run').on('click', function () {
+        if (!order.length) { alert('Select at least one product.'); return; }
+        if (running) return;
+        var total = quantity(), jobs = [], names = $.extend({}, selected), sources = {};
+        if (!total) { alert('Enter a whole number from 1 to 100.'); return; }
+        if (total > 100 && !window.confirm('Queue ' + total + ' drafts? This may exceed the free request quota.')) return;
+        if (order.length > total) { alert('Choose at most ' + total + ' products for this queue.'); return; }
+        order.forEach(function (id, i) {
+          var left = Math.floor(total / order.length) + (i < total % order.length ? 1 : 0);
+          while (left > 0) {
+            var count = Math.min(limit, left);
+            jobs.push({ product_id: id, count: count });
+            left -= count;
+          }
+        });
+        var options = {
+          csrf: csrf, batch_id: Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4),
+          min_rating: $('#rw-min').val(), max_rating: $('#rw-max').val(), length: $('#rw-len').val(),
+          tone: $('#rw-tone').val(), language: $('#rw-lang').val(), date_mode: $('#rw-dmode').val(),
+          date_from: $('#rw-from').val(), date_to: $('#rw-to').val()
+        };
+        var done = 0, fails = 0, errors = 0, added = 0, dups = 0;
+        var controls = $('#rw-toggle,#rw-run,#rw-n,#rw-scope,#rw-min,#rw-max,#rw-tone,#rw-lang,#rw-len,#rw-dmode,#rw-from,#rw-to,#rw-search,#rw-addcat,#rw-cat');
+        stop = false;
+        history = [];
+        running = true;
+        var started = Date.now(), retries = 0, tokens = 0, deadline = 0, stage = 'Starting', requestStart = 0;
+        function refresh() {
+          var now = Date.now(), seconds = Math.floor((now - started) / 1000);
+          $('#rw-time').text(Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's');
+          $('#rw-stage').text(stage + (deadline ? ' | ' + Math.max(0, Math.ceil((deadline-now)/1000)) + 's' :
+            requestStart ? ' | ' + Math.floor((now-requestStart)/1000) + 's' : ''));
+        }
+        function metrics() {
+          var pct = Math.floor(done / total * 100);
+          $('#rw-percent').text(done + ' / ' + total + ' processed (' + pct + '%)');
+          $('#rw-bar').css('width', pct + '%');
+          $('#rw-saved').text(added); $('#rw-dups').text(dups); $('#rw-left').text(total - done);
+          $('#rw-failed').text(done - added - dups); $('#rw-retries').text(retries); $('#rw-tokens').text(tokens);
+          refresh();
+        }
+        function pause(ms, label) {
+          stage = label; deadline = Date.now() + ms; refresh();
+          var timer;
+          wake = function () { clearTimeout(timer); wake = null; deadline = 0; next(); };
+          timer = setTimeout(wake, ms);
+        }
+        var ticker = setInterval(refresh, 1000);
+        metrics();
+        controls.prop('disabled', true);
+        $('#rw-stop,#rw-progress-panel').show(); $('#rw-view').hide(); $('#rw-log').text('');
+        $('#rw-bar').css('width','0%').text('0%');
+        function next() {
+          if (!jobs.length || stop || fails >= 3) {
+            running = false;
+            clearInterval(ticker);
+            stage = fails >= 3 ? 'Stopped after three failed requests' : jobs.length ? 'Stopped' : errors ? 'Finished with errors' : 'Finished';
+            requestStart = 0; deadline = 0; metrics();
+            controls.prop('disabled', false);
+            $('#rw-stop').hide(); $('#rw-view').show();
+            line((jobs.length ? 'Stopped. ' : 'Finished. ') + added + '/' + total + ' saved, ' + dups + ' duplicates, ' + errors + ' failed requests.');
+            return;
+          }
+          var job = jobs.shift(), id = job.product_id, retry = 0;
+          var cursor = 0, result = null;
+          stage = 'Sending request'; requestStart = Date.now();
+          if (job.attempt) retries++;
+          $('#rw-current').text('#' + id + ' ' + names[id] + ' | ' + job.count + ' drafts | attempt ' + ((job.attempt || 0)+1) + ' of 3');
+          $('#rw-model').text('Awaiting model selection');
+          line('#' + id + ' ' + names[id] + ' | requesting ' + job.count);
+          metrics();
+          function consume(text, final) {
+            var lines = text.slice(cursor).split('\n');
+            if (!final) lines.pop();
+            lines.forEach(function (raw) {
+              cursor += raw.length + 1;
+              if (!raw.trim()) return;
+              var event;
+              try { event = JSON.parse(raw); } catch (ignored) { return; }
+              if (!event || !event.stage) { result = event; return; }
+              stage = event.stage;
+              if (event.characters) stage += ' | ' + event.characters + ' characters';
+              if (event.item) stage += ' | ' + event.item + '/' + event.count;
+              if (event.tokens) tokens += event.tokens;
+              if (event.route) $('#rw-model').text('Requested route: ' + event.route);
+              line(stage + (event.route ? ' | ' + event.route : ''));
+              metrics();
+            });
+          }
+          $.ajax({ url: base + '/generate&user_token=' + token, type: 'POST', dataType: 'text', timeout: 75000,
+            xhrFields: { onprogress: function (e) { consume(e.target.responseText, false); } },
+            data: $.extend({}, options, job, {stream: 1, source: sources[id] || ''})
+          }).done(function (text) {
+            consume(text, true);
+            var r = result;
+            if (r && r.route) $('#rw-model').text('Model: ' + r.route + ' | ' + r.ms + ' ms');
+            if (r && r.route) line('Model ' + r.route + ' | ' + r.ms + ' ms | attempt ' + ((job.attempt || 0) + 1));
+            if (r && r.ok && String(r.product_id) === String(id) && r.batch_id === options.batch_id) {
+              sources[id] = r.source;
+              fails = 0; added += r.added; dups += r.duplicates;
+              line('Saved ' + r.added + ' for #' + id + ' | duplicates ' + r.duplicates);
+            } else {
+              if (r && r.retry && !stop && (job.attempt || 0) < 2) {
+                retry = r.wait * 1000;
+                job.attempt = (job.attempt || 0) + 1;
+                jobs.unshift(job);
+                line(r.error + ' Retrying free routing in ' + r.wait + ' seconds.');
+                return;
+              }
+              fails++; errors++; line('Failed #' + id + ': ' + ((r && r.error) || 'Mismatched response'));
+            }
+          }).fail(function (x) { fails++; errors++; line('Failed #' + id + ' HTTP ' + x.status); })
+          .always(function () {
+            requestStart = 0;
+            if (retry) { pause(retry, 'Waiting to retry'); return; }
+            done += job.count;
+            metrics();
+            if (jobs.length && !stop && fails < 3) pause(3000, 'Waiting for next request');
+            else next();
+          });
+        }
+        next();
+      });
+    })();
+    </script>
+
+    {# ===================== DRAFTS ===================== #}
+    {% elseif tab == 'drafts' %}
+    <div class="alert alert-info">AI drafts stay private until approved. Only the labeled editorial text appears in the product Reviews tab. Sample authors, dates and ratings stay private. Older drafts without source checks need regeneration.</div>
+    <form class="form-inline" method="get" action="index.php" style="margin-bottom:15px">
+      <input type="hidden" name="route" value="extension/module/review_workspace"><input type="hidden" name="user_token" value="{{ token|e }}"><input type="hidden" name="tab" value="drafts">
+      <select name="d_status" class="form-control"><option value="0"{% if filter.status == '0' %} selected{% endif %}>Active drafts</option><option value="1"{% if filter.status == '1' %} selected{% endif %}>Rejected</option><option value="all"{% if filter.status == 'all' %} selected{% endif %}>All</option></select>
+      <input type="text" name="d_q" value="{{ filter.q|e }}" class="form-control" placeholder="Search author or text">
+      <input type="number" name="d_product" value="{{ filter.product|e }}" class="form-control" placeholder="Product ID" style="width:120px">
+      <button class="btn btn-default"><i class="fa fa-filter"></i> Filter</button>
+      <a class="btn btn-default pull-right" href="{{ export_url|e }}"><i class="fa fa-download"></i> Export CSV</a>
+    </form>
+    <form method="post" action="{{ form_url|e }}">
+      <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="draft_bulk">
+      <div style="margin-bottom:10px">
+        <button type="button" class="btn btn-default btn-sm rw-all" data-v="1">Select all</button>
+        <button type="button" class="btn btn-default btn-sm rw-all" data-v="0">Deselect all</button>
+        <button name="do" value="publish_ai" class="btn btn-success btn-sm" onclick="return confirm('Publish selected text as labeled AI editorial reviews on all stores with matching products and language? Verify the facts first.')"{% if not can_modify or not can_reviews %} disabled{% endif %}>Approve and show in Reviews</button>
+        <button name="do" value="hide_ai" class="btn btn-default btn-sm"{% if not can_modify or not can_reviews %} disabled{% endif %}>Hide from Reviews</button>
+        <button name="do" value="reject"  class="btn btn-warning btn-sm"{% if not can_modify %} disabled{% endif %}>Reject</button>
+        <button name="do" value="restore" class="btn btn-default btn-sm"{% if not can_modify %} disabled{% endif %}>Restore</button>
+        <button name="do" value="delete" class="btn btn-danger btn-sm" onclick="return confirm('Delete selected drafts permanently?')"{% if not can_modify %} disabled{% endif %}>Delete</button>
+      </div>
+      <div class="table-responsive"><table class="table table-bordered table-hover">
+        <thead><tr><th style="width:30px"></th><th>Product</th><th>Author</th><th>Rating</th><th>Text</th><th>Sample date</th><th></th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr{% if r.status == 1 %} class="danger"{% endif %}>
+            <td><input type="checkbox" name="ids[]" value="{{ r.draft_id }}"><input type="hidden" name="revision[{{ r.draft_id }}]" value="{{ r.revision|e }}"></td>
+            <td>{{ r.product|e }}<br><span class="label label-warning">SYNTHETIC</span> {% if r.published %}<span class="label label-success">Approved</span>{% elseif not r.source_hash %}Legacy{% endif %}</td>
+            <td>{{ r.author|e }}</td>
+            <td>{{ r.rating }} <i class="fa fa-star text-warning"></i></td>
+            <td><div class="rw-text">{{ r.text|e }}</div><small class="text-muted">{{ r.language|e }} &middot; {{ r.tone|e }} &middot; {{ r.length|e }} &middot; {{ r.model|e }}</small></td>
+            <td>{{ r.sample_date|e }}</td>
+            <td><button type="button" class="btn btn-default btn-sm rw-edit" data-id="{{ r.draft_id }}" data-author="{{ r.author|e }}" data-rating="{{ r.rating }}" data-text="{{ r.text|e }}"{% if not can_modify %} disabled{% endif %}><i class="fa fa-pencil"></i></button></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="7" class="text-center text-muted">No drafts match. Use the Bulk AI Generator to create some.</td></tr>
+        {% endfor %}
+        </tbody></table></div>
+    </form>
+    <ul class="pager">{% if prev_url %}<li class="previous"><a href="{{ prev_url|e }}">&larr; Newer</a></li>{% endif %}<li>Page {{ page }}</li>{% if next_url %}<li class="next"><a href="{{ next_url|e }}">Older &rarr;</a></li>{% endif %}</ul>
+
+    <div class="modal fade" id="rw-modal" tabindex="-1"><div class="modal-dialog"><form method="post" action="{{ form_url|e }}" class="modal-content">
+      <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="draft_update"><input type="hidden" name="draft_id" id="rw-did">
+      <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title">Edit synthetic draft</h4></div>
+      <div class="modal-body">
+        <div class="form-group"><label>Author</label><input name="author" id="rw-eauthor" class="form-control" maxlength="64"></div>
+        <div class="form-group"><label>Rating</label><select name="rating" id="rw-erating" class="form-control"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></div>
+        <div class="form-group"><label>Text</label><textarea name="text" id="rw-etext" class="form-control" rows="6" maxlength="1500"></textarea></div>
+      </div>
+      <div class="modal-footer"><button type="button" class="btn btn-default" data-dismiss="modal">Cancel</button><button class="btn btn-primary">Save draft</button></div>
+    </form></div></div>
+    <script>
+    $('.rw-all').on('click', function () { $('input[name="ids[]"]').prop('checked', $(this).data('v') == 1); });
+    $('.rw-edit').on('click', function () {
+      var b = $(this);
+      $('#rw-did').val(b.data('id')); $('#rw-eauthor').val(b.attr('data-author')); $('#rw-erating').val(b.attr('data-rating')); $('#rw-etext').val(b.attr('data-text'));
+      $('#rw-modal').modal('show');
+    });
+    </script>
+
+    {# ===================== REVIEW MANAGER ===================== #}
+    {% elseif tab == 'reviews' %}
+    <div class="alert alert-info">This list shows the <strong>native OpenCart reviews</strong> (customer-written or imported genuine feedback). Synthetic drafts are never shown here.</div>
+    <form class="form-inline" method="get" action="index.php" style="margin-bottom:15px">
+      <input type="hidden" name="route" value="extension/module/review_workspace"><input type="hidden" name="user_token" value="{{ token|e }}"><input type="hidden" name="tab" value="reviews">
+      <select name="r_status" class="form-control"><option value="all"{% if filter.status == 'all' %} selected{% endif %}>All statuses</option><option value="0"{% if filter.status == '0' %} selected{% endif %}>Pending / disabled</option><option value="1"{% if filter.status == '1' %} selected{% endif %}>Published</option></select>
+      <input type="text" name="r_product" value="{{ filter.product|e }}" class="form-control" placeholder="Product name">
+      <select name="r_rating" class="form-control"><option value="">Any rating</option>{% for i in 1..5 %}<option value="{{ i }}"{% if filter.rating == i %} selected{% endif %}>{{ i }} star{% if i > 1 %}s{% endif %}</option>{% endfor %}</select>
+      <input type="text" name="r_q" value="{{ filter.q|e }}" class="form-control" placeholder="Author or text">
+      <input type="date" name="r_from" value="{{ filter.from|e }}" class="form-control"> <input type="date" name="r_to" value="{{ filter.to|e }}" class="form-control">
+      <button class="btn btn-default"><i class="fa fa-filter"></i> Filter</button>
+      <a class="btn btn-default pull-right" href="{{ export_url|e }}"><i class="fa fa-download"></i> Export CSV</a>
+    </form>
+    <form method="post" action="{{ form_url|e }}">
+      <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="review_bulk">
+      <div style="margin-bottom:10px">
+        <button type="button" class="btn btn-default btn-sm rw-all" data-v="1">Select all</button>
+        <button type="button" class="btn btn-default btn-sm rw-all" data-v="0">Deselect all</button>
+        <button name="do" value="approve" class="btn btn-success btn-sm"{% if not can_reviews %} disabled{% endif %}>Approve / publish</button>
+        <button name="do" value="disable" class="btn btn-warning btn-sm"{% if not can_reviews %} disabled{% endif %}>Disable</button>
+        <button name="do" value="delete" class="btn btn-danger btn-sm" onclick="return confirm('Delete selected reviews permanently?')"{% if not can_reviews %} disabled{% endif %}>Delete</button>
+      </div>
+      <div class="table-responsive"><table class="table table-bordered table-hover">
+        <thead><tr><th style="width:30px"></th><th>Product</th><th>Author</th><th>Rating</th><th>Review</th><th>Status</th><th>Date</th><th></th></tr></thead>
+        <tbody>
+        {% for r in rows %}
+          <tr>
+            <td><input type="checkbox" name="ids[]" value="{{ r.review_id }}"></td>
+            <td>{{ r.product|e }}</td><td>{{ r.author|e }}</td>
+            <td>{{ r.rating }} <i class="fa fa-star text-warning"></i></td>
+            <td><div class="rw-text">{{ r.text|e }}</div></td>
+            <td>{% if r.status %}<span class="label label-success">Published</span>{% else %}<span class="label label-warning">Pending</span>{% endif %}</td>
+            <td>{{ r.date_added|e }}</td>
+            <td><a class="btn btn-default btn-sm" href="{{ r.edit_url|e }}" title="Edit in OpenCart"><i class="fa fa-pencil"></i></a></td>
+          </tr>
+        {% else %}
+          <tr><td colspan="8" class="text-center text-muted">No reviews match these filters.</td></tr>
+        {% endfor %}
+        </tbody></table></div>
+    </form>
+    <ul class="pager">{% if prev_url %}<li class="previous"><a href="{{ prev_url|e }}">&larr; Newer</a></li>{% endif %}<li>Page {{ page }}</li>{% if next_url %}<li class="next"><a href="{{ next_url|e }}">Older &rarr;</a></li>{% endif %}</ul>
+    <script>$('.rw-all').on('click', function () { $('input[name="ids[]"]').prop('checked', $(this).data('v') == 1); });</script>
+
+    {# ===================== GENUINE FEEDBACK ===================== #}
+    {% elseif tab == 'genuine' %}
+    <div class="row">
+      <div class="col-md-6">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-upload"></i> Import genuine customer feedback</div><div class="panel-body">
+          <p>For feedback received by email, WhatsApp or other channels. Rows are added to OpenCart reviews as <strong>pending</strong> so you can check and approve them in the Review Manager.</p>
+          <p class="text-muted">CSV columns: <code>product_id, author, text, rating, date</code> (header row optional; date optional, keep the customer's original date). Max 500 rows / 1 MB.</p>
+          <form method="post" enctype="multipart/form-data" action="{{ self_url|e }}">
+            <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="import">
+            <div class="form-group"><label>CSV file</label><input type="file" name="csv" accept=".csv,text/csv"></div>
+            <div class="form-group"><label>...or paste CSV</label><textarea name="csv_text" rows="5" class="form-control" placeholder="12,Aisha K.,Arrived quickly and works as described.,5,2026-11-02"></textarea></div>
+            <div class="checkbox"><label><input type="checkbox" name="authentic" value="1"> I confirm every row is a genuine review written by a real customer who agreed to its publication.</label></div>
+            <button class="btn btn-primary"{% if not can_reviews %} disabled{% endif %}><i class="fa fa-check"></i> Import as pending</button>
+          </form>
+        </div></div>
+      </div>
+      <div class="col-md-6">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-pencil-square-o"></i> AI copy-edit for genuine feedback</div><div class="panel-body">
+          <p>Fix spelling and grammar of real feedback. Meaning, sentiment and complaints are preserved. Suggestions only, nothing is saved automatically.</p>
+          <form method="post" action="{{ self_url|e }}">
+            <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="polish"><input type="hidden" name="product_id" id="rw-pid" value="">
+            <div class="form-group" style="position:relative"><label>Product</label><input type="text" id="rw-psearch" class="form-control" autocomplete="off" placeholder="Search product (2+ characters)"><div id="rw-presults" class="rw-results" style="display:none"></div><p class="help-block" id="rw-ppicked"></p></div>
+            <div class="form-group"><label>Feedback (1-5 lines, one per line, anonymised)</label><textarea name="source" rows="5" class="form-control">{{ source|e }}</textarea></div>
+            <div class="checkbox"><label><input type="checkbox" name="authentic" value="1"> This is genuine customer feedback.</label></div>
+            <button class="btn btn-default"{% if not enabled or not can_modify or not key_set %} disabled{% endif %}>Suggest edits</button>
+          </form>
+          {% if suggestions %}<hr>{% for s in suggestions %}<div class="well well-sm"><small class="text-muted">Original</small><div class="rw-text">{{ s.original|e }}</div><small class="text-muted">Suggestion</small><div class="rw-text">{{ s.suggestion|e }}</div></div>{% endfor %}{% endif %}
+        </div></div>
+      </div>
+    </div>
+    <script>
+    (function () {
+      var token = "{{ token|e('js') }}", base = 'index.php?route=extension/module/review_workspace', t = null;
+      $('#rw-psearch').on('input', function () {
+        var q = $.trim($(this).val()), res = $('#rw-presults'); clearTimeout(t);
+        if (q.length < 2) { res.hide(); return; }
+        t = setTimeout(function () {
+          $.getJSON(base + '/search&user_token=' + token + '&q=' + encodeURIComponent(q), function (rows) {
+            if ($.trim($('#rw-search').val()) !== q) return;
+            res.empty();
+            rows.forEach(function (r) { $('<a></a>').text(r.name).on('click', function () { $('#rw-pid').val(r.id); $('#rw-ppicked').text('Selected: ' + r.name); $('#rw-psearch').val(''); res.hide(); }).appendTo(res); });
+            res.toggle(rows.length > 0);
+          });
+        }, 250);
+      });
+    })();
+    </script>
+
+    {# ===================== SETTINGS ===================== #}
+    {% elseif tab == 'settings' %}
+    <div class="row">
+      <div class="col-md-7">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-cog"></i> OpenRouter configuration</div><div class="panel-body">
+          <div class="alert {% if key_set %}alert-success{% else %}alert-warning{% endif %}">{% if key_set %}<i class="fa fa-check-circle"></i> API key stored. For security the field below stays blank.{% else %}No API key saved yet.{% endif %}</div>
+          <form method="post" autocomplete="off" action="{{ self_url|e }}">
+            <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="settings">
+            <div class="form-group"><label>API base URL (fixed)</label><input class="form-control" readonly value="{{ api_base|e }}"><p class="help-block">Bearer-token authentication. All requests are made server-side with SSL verification.</p></div>
+            <div class="form-group"><label for="rw-key">API key</label>
+              <div class="input-group"><input id="rw-key" class="form-control" type="password" name="api_key" autocomplete="new-password" placeholder="{% if key_set %}Saved - leave blank to keep{% else %}sk-or-v1-...{% endif %}"><span class="input-group-btn"><button type="button" id="rw-show" class="btn btn-default"><i class="fa fa-eye"></i> Show</button></span></div></div>
+            <div class="form-group"><label>Model</label>
+              <select class="form-control" name="model">
+                <option value="openrouter/free"{% if model == 'openrouter/free' %} selected{% endif %}>Automatic free routing (openrouter/free)</option>
+                <option value="openrouter/auto"{% if model == 'openrouter/auto' %} selected{% endif %}>Automatic smart routing (openrouter/auto) - may use paid models</option>
+                {% if model != 'openrouter/free' and model != 'openrouter/auto' and not models[model] %}<option value="{{ model|e }}" selected>{{ model|e }} (current)</option>{% endif %}
+                {% for id,m in models %}<option value="{{ id|e }}"{% if id == model %} selected{% endif %}>{% if m.free %}[free] {% endif %}{{ m.name|e }} ({{ id|e }})</option>{% endfor %}
+              </select><p class="help-block">Use "Fetch models" on the right to fill this list.</p></div>
+            <div class="checkbox"><label><input type="checkbox" name="allow_paid" value="1"{% if allow_paid %} checked{% endif %}> Allow paid models (off by default; free models only)</label></div>
+            <div class="form-group"><label>Max drafts per product per request</label><input type="number" name="max_per_product" min="1" max="5" value="{{ max_per_product }}" class="form-control" style="width:100px"></div>
+            <div class="checkbox"><label><input type="checkbox" name="clear_key" value="1"> Remove stored key</label></div>
+            <button class="btn btn-primary"{% if not can_modify %} disabled{% endif %}><i class="fa fa-save"></i> Save settings</button>
+            <p class="help-block">The key is stored in OpenCart settings, not encrypted at rest. Protect database backups.</p>
+          </form>
+        </div></div>
+      </div>
+      <div class="col-md-5">
+        <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-plug"></i> Connection and models</div><div class="panel-body">
+          <p>Status: <span class="label label-{{ status_class }}">{{ status_label|e }}</span></p>
+          {% if connection %}<div class="alert alert-success">Last test passed ({{ connection.time|e }})<br>Model: {{ connection.model|e }}</div>{% endif %}
+          {% if connection_error %}<div class="alert alert-danger">{{ connection_error|e }}</div>{% endif %}
+          <form method="post" action="{{ self_url|e }}"><input type="hidden" name="csrf" value="{{ csrf|e }}">
+            <button name="rw_action" value="test" class="btn btn-success btn-block"{% if not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-check"></i> Test AI connection</button>
+            <button name="rw_action" value="fetch_models" class="btn btn-default btn-block" style="margin-top:8px"{% if not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-refresh"></i> Fetch models</button>
+          </form>
+          <p class="help-block">The test sends one tiny request. Model discovery is cached for 24 hours per session.</p>
+        </div></div>
+      </div>
+    </div>
+    <script>$('#rw-show').on('click', function () { var k = $('#rw-key'), s = k.attr('type') === 'password'; k.attr('type', s ? 'text' : 'password'); $(this).html(s ? '<i class="fa fa-eye-slash"></i> Hide' : '<i class="fa fa-eye"></i> Show'); });</script>
+
+    {# ===================== LOGS ===================== #}
+    {% elseif tab == 'logs' %}
+    <div class="alert alert-info"><strong>AI diagnostics</strong> &middot; Look for ai_debug entries. 429 means capacity or quota, 401 means check your key. Failed validation leaves the request unsaved. Generation tries up to three times using free routes.</div>
+    <div class="table-responsive"><table class="table table-bordered table-condensed">
+      <thead><tr><th>Date</th><th>User</th><th>Action</th><th>Detail</th><th>Tokens in/out</th><th>Cost</th></tr></thead>
+      <tbody>
+      {% for l in rows %}<tr><td>{{ l.date_added|e }}</td><td>{{ l.username|e }}</td><td>{{ l.action|e }}</td><td>{{ l.detail|e }}</td><td>{{ l.tokens_in }} / {{ l.tokens_out }}</td><td>{{ l.cost }}</td></tr>{% else %}<tr><td colspan="6" class="text-center text-muted">No activity yet.</td></tr>{% endfor %}
+      </tbody></table></div>
+    <ul class="pager">{% if prev_url %}<li class="previous"><a href="{{ prev_url|e }}">&larr; Newer</a></li>{% endif %}{% if next_url %}<li class="next"><a href="{{ next_url|e }}">Older &rarr;</a></li>{% endif %}</ul>
+    {% endif %}
   </div>
 </div>
-{% endif %}
-{% if not product or not review_modify or not review_access or not module_modify %}</div></div>{% endif %}
-{% elseif tab == 'drafts' %}<div class="panel panel-default"><div class="panel-heading">Private AI queue</div><div class="panel-body">{% if not product %}<p>Select a product first.</p>{% elseif not review_access %}<p>Catalog review permission required.</p>{% else %}<p>Legacy private editing suggestions and test fixtures. Use Review Composer for genuine feedback received outside OpenCart.</p><form method="post"><input type="hidden" name="csrf" value="{{ csrf|escape }}"><div class="table-responsive"><table class="table table-bordered"><thead><tr><th><input type="checkbox" class="rw-all" aria-label="Select all drafts"></th><th>Author / source</th><th>Rating</th><th>Original date / created</th><th>Status</th><th>Original / suggestion</th></tr></thead><tbody>{% for item in drafts %}<tr><td><input type="checkbox" name="draft_ids[]" value="{{ item.draft_id }}" aria-label="Select draft"></td><td>{{ item.author|escape }}{% if item.review_id %}<br>Review #{{ item.review_id }}{% endif %}</td><td>{% if item.rating %}{{ item.rating }}/5{% else %}—{% endif %}</td><td>{{ item.original_date|escape }}<br>{{ item.created_at|escape }}</td><td><span class="label label-default">Private {{ item.kind|escape }}</span></td><td class="rw-copy">{% if item.original_text %}<strong>Original:</strong> {{ item.original_text|escape }}<hr>{% endif %}<strong>Suggestion:</strong> {{ item.suggestion|escape }}</td></tr>{% else %}<tr><td colspan="6">No private drafts. Select genuine reviews in Review Manager to create editing suggestions.</td></tr>{% endfor %}</tbody></table></div><button name="rw_action" value="delete_drafts" class="btn btn-danger" onclick="return confirm('Delete selected private drafts only?')">Delete selected (max 20)</button></form><p class="help-block">Latest 50 drafts for this product. Approve authentic original reviews via Review Manager; obtain customer authorization before changing their words.</p>{% endif %}</div></div>
-{% elseif tab == 'preview' %}<div class="panel panel-default"><div class="panel-heading">Private layout test</div><div class="panel-body"><div class="alert alert-warning">Synthetic layout placeholders only. Never publish these as customer reviews.</div><form id="rw-preview"><label for="rw-qty">Number of placeholder rows</label><div class="input-group"><input class="form-control" id="rw-qty" type="number" min="1" max="200" value="10" required><span class="input-group-btn"><button class="btn btn-primary">Generate preview</button></span></div></form><p id="rw-status" role="status" class="rw-actions"></p><button id="rw-clear" type="button" class="btn btn-default">Clear preview</button><ol id="rw-list" class="rw-actions"></ol></div></div>{% endif %}
-</div></div>
-<script>
-(function () {
-  var queue = document.getElementById('rw-queue');
-  if (!queue) return;
-  queue.addEventListener('submit', function (event) {
-    var button = event.submitter || document.activeElement;
-    var inputs = queue.querySelectorAll('textarea');
-    for (var i = 0; i < inputs.length; i++) {
-      if (inputs[i].value === inputs[i].defaultValue) continue;
-      var selected = inputs[i].closest('tr').querySelector('input[type=checkbox]');
-      if (!button || button.value !== 'edit_import' || !selected.checked || queue.querySelectorAll('tbody input:checked').length !== 1) {
-        event.preventDefault();
-        alert('Save one edited row at a time before running another action.');
-        return;
-      }
-    }
-  });
-}());
-</script>
-<script>(function(){var all=document.querySelectorAll('.rw-all');for(var j=0;j<all.length;j++){all[j].onchange=function(){var inputs=this.form.querySelectorAll('tbody input[type=checkbox]');for(var k=0;k<inputs.length;k++)inputs[k].checked=this.checked;};}var select=document.getElementById('rw-select');if(select)select.onchange=function(){if(this.value)window.location.href=this.value;};var show=document.getElementById('rw-show');if(show)show.onclick=function(){var k=document.getElementById('rw-key');k.type=k.type==='password'?'text':'password';};var form=document.getElementById('rw-preview');if(!form)return;var list=document.getElementById('rw-list'),status=document.getElementById('rw-status');form.onsubmit=function(e){e.preventDefault();var n=Number(document.getElementById('rw-qty').value);if(n<1||n>200||Math.floor(n)!==n)return;list.textContent='';for(var i=1;i<=n;i++){var li=document.createElement('li');li.textContent='TEST ONLY — Placeholder '+i+' — sample layout text, not customer feedback.';list.appendChild(li);}status.textContent=n+' private placeholders generated.';};document.getElementById('rw-clear').onclick=function(){list.textContent='';status.textContent='Preview cleared.';};}());</script>
 {{ footer }}

@@ -5,3 +5,5 @@
 /.gitignore export-ignore
 /README.md export-ignore
 /tests export-ignore
+/AGENTS.md export-ignore
+/*.zip binary export-ignore

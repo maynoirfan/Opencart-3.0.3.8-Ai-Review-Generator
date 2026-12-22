@@ -1,75 +1,23 @@
-# Review Workspace Pro
+# Review Workspace Pro 3.8.0 for OpenCart 3.0.3.8
 
-**OpenCart 3.0.3.8** · **Version 3.5.0** · **OCMOD** · **OpenRouter**
+[Download installer](ReviewWorkspace-Pro-3_8_0.ocmod.zip)
 
-Generate short product reviews from catalog descriptions, compare each draft with its supporting passage, and choose what appears on your storefront.
+## Installation and upgrade
+Back up the store and database first. Replace any previous review_workspace_pro modification before uploading the new package. Remove the older review_workspace_editorial modification if upgrading from 3.5 through 3.7. Its drafts are not migrated. Use Extensions > Installer, then refresh Extensions > Modifications and clear the dashboard theme cache. Install the module under Extensions > Extensions > Modules if needed. Open it once to initialize the editorial table. Existing 3.3.x drafts and settings are preserved. Grant access and modify permissions for extension/module/review_workspace. Approval also requires catalog/review modify permission.
 
-Published reviews appear below the product description with the label **AI-generated product review**. They stay separate from customer submissions and do not affect star ratings. Storefront visits never trigger AI requests.
+The module defaults to enabled on install and when upgrading an installation without a status setting. Use Enable or Disable in the workspace header. Disabling pauses new draft generation, editorial approvals and storefront display. It keeps settings, drafts and prior approvals. Enabling resumes display of previously approved content. Admin management stays available. The shortcut uses an OpenCart event plus a modification fallback. On upgrade open the module once with modify permission to register the event.
 
-[Build the installer](#build-the-installer) · [Install](#install) · [Generate reviews](#generate-reviews) · [Run tests](#run-tests)
+The top right dashboard shortcut opens the workspace. Use OpenRouter Settings to save and test a key. Automatic free is the default. A selected :free model is preferred. The generator never routes to paid models. Other actions, including Test Connection, use the settings you select.
 
-## Build the installer
+## Manual generator
+Choose 1 to 100 drafts total or per product. Requests handle one product and up to five drafts. Keep the tab open. Stop leaves completed requests saved. No automatic product-save trigger exists. Large queues can exceed free quotas. Invalid and duplicate replies may reduce the final count.
 
-This repository contains the extension source. From the root of a Git clone, run the following command to package the committed version.
+The generator uses the current catalog translation, up to 12,000 cleaned characters. Output language is configurable. A supporting phrase stays in the source language. The prompt uses plain editorial writing, without invented customer experiences. Verify all claims yourself.
 
-```sh
-git archive --format=zip --output=ReviewWorkspace-Pro-3.5.ocmod.zip HEAD install.xml upload
-```
+## Diagnostics
+The live panel shows server stages, total and request times, retries, counts and provider-reported token usage. Progress measures processed drafts including failures. Hosts that buffer responses may deliver several stages together. The model wait is timed, not a prediction. Use Open AI diagnostics or Activity Logs. ai_debug records model, batch, product, attempt, duration and error. Temporary failures get two additional attempts. Rate limits wait 30 seconds. Failed named models cool down for five minutes. Free model discovery is best effort. If no alternative is available the free router can select the same model again. Authentication failures require checking the API key. Browser transport failures are not retried automatically because the server may already have saved the request.
 
-If you downloaded the source from GitHub, extract it first. Select [install.xml](install.xml) and the [upload](upload/) folder together, compress them into a ZIP, and name it `ReviewWorkspace-Pro-3.5.ocmod.zip`. Both entries must be at the top level of the ZIP.
+## Publication
+Select new synthetic drafts and choose Approve and show in Reviews. Only clearly labeled text appears after the customer reviews on page one of the standard product Reviews tab. No sample names, dates or star ratings appear there. The native review table, counts and structured ratings remain unchanged. The output language must match the storefront language and the source product must still match. All stores sharing that product and translation can display it. Hide from Reviews reverses approval. Editing or rejecting a draft hides it. Legacy drafts without a source fingerprint cannot be published. Custom themes bypassing the standard review endpoint require integration.
 
-## Install
-
-Start on a staging copy and back up the store files and database. The module needs PHP cURL, outbound HTTPS to OpenRouter, writable OpenCart storage and cache directories, and permission to create its database tables.
-
-1. In OpenCart admin, open **Extensions → Installer** and upload the OCMOD ZIP.
-2. Open **Extensions → Modifications**, verify that **Review Workspace Pro - AI product reviews** is enabled, and click **Refresh**. Clear the theme cache from the dashboard.
-3. Open **Extensions → Extensions → Modules**. Find **Review Workspace Pro 3.5 - Bulk AI Reviews**, install it if needed, and click **Edit**.
-4. In **OpenRouter Settings**, save your API key and select **Test AI connection**. Automatic Free is the default on a new installation. Check the paid request setting before starting a batch.
-
-The module can show **Disabled** until you publish the first editorial review. No layout assignment is required.
-
-### Admin permissions
-
-| Task | Permissions |
-| --- | --- |
-| Generate and edit drafts | Access and modify `extension/module/review_workspace`, plus access to `catalog/product` |
-| Publish or hide editorial reviews | Draft permissions plus modify `catalog/product` |
-| Import and moderate customer feedback | Access and modify both `extension/module/review_workspace` and `catalog/review` |
-
-## Generate reviews
-
-1. Open **Bulk AI Reviews**. Choose a catalog language and filter by category, product name, or model.
-2. Select up to 25 products, confirm permission to send their descriptions to OpenRouter, and click **Generate selected drafts**. Keep the tab open.
-3. Read the supporting passage alongside each draft. Check the facts and language, then save any edits. An exact quote confirms that the passage exists, but you still need to verify the claims.
-4. Click **Publish** for each approved draft. Check the product page in the selected language. Publication applies to every store that carries the product in that language.
-
-| Behavior | Details |
-| --- | --- |
-| Input | The product name, language code, and cleaned description. Empty descriptions and those over 12,000 characters are skipped. |
-| Draft length | The model targets 12–30 words. The extension rejects drafts over 35 words or 240 characters. |
-| Batch processing | One request per product with a three-second pause. Three consecutive failures stop the batch. |
-| Revisions | Each product has one draft per language. Regeneration replaces an unpublished draft. Use **Hide** before regenerating a published review. |
-| Catalog changes | A review stays hidden while its source description differs from the approved version. |
-
-### Customer feedback and privacy
-
-Use **Review Composer** for genuine feedback with the customer's actual name, rating, date, and permission. Review and approve the final wording before publishing to OpenCart's native review table. If you use AI copyediting, remove personal information first and obtain permission for external processing.
-
-OpenCart stores the OpenRouter key in plain text in the settings table. Restrict admin and backup access. Keep credentials, database exports, and customer content out of Git and issue reports.
-
-## Troubleshooting
-
-- **Missing storefront review** — Check the product language, publication status, and source description. Refresh modifications and the theme cache. Custom themes and controllers must render the standard product description for the OCMOD insertion to appear.
-- **Interrupted customer import** — If an entry remains in `publishing`, check the native review list before retrying to avoid duplicates.
-- **Disable storefront display** — Disable the modification and refresh modifications and theme caches. This preserves saved drafts and customer reviews. Remove the API key in settings if you no longer need it.
-
-## Run tests
-
-Use PHP 8.1 with PDO SQLite, SimpleXML, and the vendor files from OpenCart 3.0.3.8. Pass the directory containing OpenCart's `admin/`, `catalog/`, and `system/` folders.
-
-```sh
-php tests/run.php /path/to/opencart/upload
-```
-
-The [test suite](tests/run.php) uses an in-memory database and simulated OpenRouter replies. It checks permissions, description handling, publication rules, customer imports, Twig rendering, and the OCMOD insertion point. Test a live API request and your own theme on staging before deployment.
+Genuine feedback import, native review management, CSV export, usage and logs remain available. Keep API credentials and database backups private.
