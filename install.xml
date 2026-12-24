@@ -2,7 +2,7 @@
 <modification>
     <name>Review Workspace Pro</name>
     <code>review_workspace_pro</code>
-    <version>3.8.0</version>
+    <version>3.8.11</version>
     <author>Review Workspace Pro</author>
     <link>https://openrouter.ai</link>
     <file path="admin/controller/common/dashboard.php">

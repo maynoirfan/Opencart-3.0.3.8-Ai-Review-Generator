@@ -9,6 +9,7 @@
 
 # Generated installation packages
 *.zip
+!/ReviewWorkspace-Pro-3_8_11.ocmod.zip
 
 # Editors and operating systems
 .idea/

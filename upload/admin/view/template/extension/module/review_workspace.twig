@@ -12,7 +12,7 @@
         </form>
         <span class="label label-{{ status_class }}" style="font-size:13px;padding:7px 10px">AI connection: {{ status_label|e }}</span>
       </div>
-      <h1>Review Workspace Pro <small>AI-powered review management</small></h1>
+      <h1>Review Workspace Pro <small>3.8.11 &middot; AI-powered review management</small></h1>
     </div>
   </div>
   <div class="container-fluid" id="rw-workspace">
@@ -53,7 +53,7 @@
         </div></div>
         <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-money"></i> AI usage (last 30 days)</div><div class="panel-body">
           <p>Requests: <strong>{{ usage.calls }}</strong> &middot; Prompt tokens: <strong>{{ usage.tin }}</strong> &middot; Completion tokens: <strong>{{ usage.tout }}</strong> &middot; Cost reported by OpenRouter: <strong>${{ usage.cost }}</strong></p>
-          <p class="text-muted">Model: {{ model|e }}. Paid models are {% if allow_paid %}<strong>enabled</strong>{% else %}disabled{% endif %}.</p>
+          <p class="text-muted">Saved model: <strong>{{ model|default("None selected")|e }}</strong></p>
         </div></div>
       </div>
       <div class="col-md-6">
@@ -75,8 +75,8 @@
     {# ===================== GENERATOR ===================== #}
     {% elseif tab == 'generator' %}
     <div class="alert alert-info">AI drafts stay private until approved. Only the labeled editorial text appears in the product Reviews tab. Sample authors, dates and ratings stay private. Older drafts without source checks need regeneration.</div>
-    {% if not key_set %}<div class="alert alert-danger">Save your OpenRouter API key in <a href="{{ tabs[5].url|e }}">OpenRouter Settings</a> first.</div>{% endif %}
-    <div class="alert alert-info"><a class="pull-right btn btn-default btn-xs" href="{{ tabs[6].url|e }}" target="_blank" rel="noopener">Open AI diagnostics</a>Manual queue only. Each run sends selected product names, models and descriptions to OpenRouter. Free routing retries temporary failures up to twice. Check the drafts against the product before using them.</div>
+    {% if not key_set or not model %}<div class="alert alert-danger">Save your OpenRouter API key and a specific model ID in <a href="{{ tabs[5].url|e }}">OpenRouter Settings</a> first.</div>{% endif %}
+    <div class="alert alert-info"><a class="pull-right btn btn-default btn-xs" href="{{ tabs[6].url|e }}" target="_blank" rel="noopener">Open AI diagnostics</a>Manual queue only. Each run sends selected product names, models and descriptions to OpenRouter. Retries use the same model and product. Stop cancels a pending retry. Check the drafts against the product before using them.</div>
     <div class="row">
       <div class="col-md-6">
         <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-cubes"></i> 1. Choose products</div><div class="panel-body">
@@ -107,8 +107,28 @@
           <div class="form-group"><label>Sample date</label>
             <select id="rw-dmode" class="form-control"><option value="now">Now (generation time)</option><option value="range">Random within a date range</option></select></div>
           <div class="row" id="rw-range" style="display:none"><div class="col-sm-6 form-group"><label>From</label><input type="date" id="rw-from" class="form-control"></div><div class="col-sm-6 form-group"><label>To</label><input type="date" id="rw-to" class="form-control"></div></div>
-          <p class="text-muted">Authors are generated automatically. Ratings are spread within your range and skew naturally toward higher values. Duplicates (including near-duplicates of existing drafts and native reviews) are skipped.</p>
-          <button type="button" id="rw-run" class="btn btn-primary"{% if not enabled or not can_modify or not key_set %} disabled{% endif %}><i class="fa fa-magic"></i> Start manual queue</button>
+          <p class="text-muted">The workspace assigns fictional aliases for private drafts. Ratings stay within your selected range. Duplicate wording is skipped.</p>
+          <div class="well well-sm">
+            <strong>Model</strong> <code>{{ model|default("None selected")|e }}</code>
+            <a href="{{ tabs[5].url|e }}">Change model</a>
+            <div style="margin-top:10px"><label for="rw-group">Drafts per request</label>
+              <select id="rw-group" class="form-control" style="display:inline-block;width:auto">{% for n in 1..max_per_product %}<option value="{{ n }}">{{ n }}</option>{% endfor %}</select>
+            </div>
+            <p class="help-block">Start with one. Larger groups use fewer requests but require every draft in the group to pass validation.</p>
+            <label for="rw-output">Output token limit per request</label>
+            <select id="rw-output" class="form-control" style="width:auto;display:inline-block">
+              <option value="auto">Automatic</option><option value="4096">4,096</option>
+              <option value="8192">8,192</option><option value="16384">16,384</option>
+            </select>
+            <p class="help-block">Includes reasoning and draft text. Provider limits may be lower.</p>
+            <label for="rw-retry-limit">Automatic retries per request</label>
+            <select id="rw-retry-limit" class="form-control" style="width:auto;display:inline-block">
+              {% for n in 0..10 %}<option value="{{ n }}"{% if n == 5 %} selected{% endif %}>{{ n == 0 ? 'Off' : n }}</option>{% endfor %}
+            </select>
+            <p class="help-block">A group rejected for invalid drafts retries one draft at a time. Rate limits and temporary provider errors retry the current request. An eligible HTTP 400 gets one retry with fewer settings. Each request may incur charges.</p>
+            <strong id="rw-calls"></strong>
+          </div>
+          <button type="button" id="rw-run" class="btn btn-primary"{% if not model or not enabled or not can_modify or not key_set %} disabled{% endif %}><i class="fa fa-magic"></i> Start manual queue</button>
           <button type="button" id="rw-stop" class="btn btn-default" style="display:none">Stop</button>
         </div></div>
       </div>
@@ -118,27 +138,54 @@
         #rw-progress-panel .rw-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(112px,1fr));gap:10px;margin:14px 0}
         #rw-progress-panel .rw-metrics div{background:#f3f7fa;padding:12px;border-radius:5px;color:#42566a}
         #rw-progress-panel .rw-metrics b{display:block;color:#153452;font-size:19px}
-        #rw-progress-panel .progress{height:12px;margin:10px 0}
+        #rw-progress-panel .progress{height:20px;margin:10px 0}
+        #rw-progress-panel #rw-bar{line-height:20px;white-space:nowrap}
         #rw-log{background:#142538;color:#d9ecfa;max-height:240px;overflow:auto;white-space:pre-wrap;font-size:12px}
       </style>
       <strong id="rw-stage" role="status"></strong><span class="pull-right" id="rw-percent"></span>
-      <div class="progress"><div id="rw-bar" class="progress-bar progress-bar-info" style="width:0%"></div></div>
+      <div class="progress"><div id="rw-bar" class="progress-bar progress-bar-info" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" style="width:0%"></div></div>
       <div id="rw-current"></div>
       <div class="rw-metrics">
         <div>Saved<b id="rw-saved"></b></div><div>Duplicates<b id="rw-dups"></b></div>
-        <div>Failed drafts<b id="rw-failed"></b></div><div>Remaining<b id="rw-left"></b></div>
-        <div>Retries<b id="rw-retries"></b></div><div>Elapsed<b id="rw-time"></b></div>
-        <div>Reported tokens<b id="rw-tokens"></b></div>
+        <div>Failed requests<b id="rw-failed"></b></div><div>Remaining<b id="rw-left"></b></div>
+        <div>Requests<b id="rw-requests"></b></div><div>Elapsed<b id="rw-time"></b></div>
+        <div>Retries sent<b id="rw-retries"></b></div><div>Reported tokens<b id="rw-tokens"></b></div>
       </div>
       <div id="rw-model" style="margin-bottom:10px"></div>
       <pre id="rw-log" aria-label="Timestamped queue activity"></pre>
+      <div id="rw-recovery" class="alert alert-warning" style="display:none" role="status">
+        <p id="rw-recovery-info"></p>
+        <p>Continue with the original products, model and writing options. You can change the output limit and retry count above. Each remaining draft uses one new request. Charges may apply.</p>
+        <button id="rw-resume" type="button" class="btn btn-warning">Resume remaining drafts</button>
+      </div>
       <a id="rw-view" class="btn btn-success" style="display:none" href="{{ tabs[2].url|e }}">View synthetic drafts</a>
     </div></div>
     <script>
     (function () {
       var token = "{{ token|e('js') }}", csrf = "{{ csrf|e('js') }}";
       var base = 'index.php?route=extension/module/review_workspace';
-      var selected = {}, order = [], stop = false, limit = {{ max_per_product|default(5) }}, running = false;
+      var selected = {}, order = [], stop = false, maxGroup = {{ max_per_product|default(5) }}, running = false;
+      var model = "{{ model|e('js') }}";
+      function groupSize() {
+        var size = Number($('#rw-group').val());
+        return Number.isInteger(size) && size > 0 && size <= maxGroup ? size : 1;
+      }
+      function retryLimit() {
+        var value = Number($('#rw-retry-limit').val());
+        return Number.isInteger(value) && value >= 0 && value <= 10 ? value : 0;
+      }
+      function plan(total) {
+        var jobs = [], limit = groupSize();
+        order.forEach(function (id, i) {
+          var left = Math.floor(total / order.length) + (i < total % order.length ? 1 : 0);
+          while (left > 0) {
+            var count = Math.min(limit, left);
+            jobs.push({ product_id: id, count: count });
+            left -= count;
+          }
+        });
+        return jobs;
+      }
       function quantity() {
         var n = Number($('#rw-n').val());
         if (!Number.isInteger(n) || n < 1 || n > 100) return 0;
@@ -153,11 +200,16 @@
         });
         $('#rw-count').text(order.length);
         var n = quantity(), size = order.length;
+        var calls = size && size <= n ? plan(n).length : 0;
+        $('#rw-calls').text(calls ? calls + ' planned request' + (calls === 1 ? '' : 's') + ' | up to ' + requestLimit(calls, n, retryLimit()) + ' including retries.' : '');
         $('#rw-plan').text(!size ? 'Choose products first.' : !n ? 'Enter an integer from 1 to 100.' : size > n ? 'Choose at most ' + n + ' products.' :
           n + ' total, ' + Math.floor(n / size) + ' per product' + (n % size ? ', plus one for the first ' + (n % size) : ''));
         
       }
-      $('#rw-n,#rw-scope').on('input change', render);
+      function requestLimit(initialRequests, drafts, retries) {
+        return initialRequests + drafts * retries;
+      }
+      $('#rw-n,#rw-scope,#rw-group,#rw-retry-limit').on('input change', render);
       render();
       function add(id, name) { if (!running && !selected[id]) { selected[id] = name; order.push(id); } }
       var timer = null;
@@ -186,7 +238,14 @@
       });
       $('#rw-clear').on('click', function (e) { e.preventDefault(); if (running) return; selected = {}; order = []; render(); });
       $('#rw-dmode').on('change', function () { $('#rw-range').toggle($(this).val() === 'range'); });
-      var history = [], wake = null;
+      var history = [], wake = null, resume = null;
+      function outputLimit() {
+        var choice = $('#rw-output').val();
+        return ['4096','8192','16384'].indexOf(choice) >= 0 ? choice : 'auto';
+      }
+      $('#rw-resume').on('click', function () {
+        if (!running && resume) resume();
+      });
       function line(t) {
         history.push(new Date().toLocaleTimeString() + '  ' + t);
         if (history.length > 150) history.shift();
@@ -199,28 +258,27 @@
         if (running) return;
         var total = quantity(), jobs = [], names = $.extend({}, selected), sources = {};
         if (!total) { alert('Enter a whole number from 1 to 100.'); return; }
-        if (total > 100 && !window.confirm('Queue ' + total + ' drafts? This may exceed the free request quota.')) return;
+        if (!model) { alert('Choose a model in OpenRouter Settings.'); return; }
         if (order.length > total) { alert('Choose at most ' + total + ' products for this queue.'); return; }
-        order.forEach(function (id, i) {
-          var left = Math.floor(total / order.length) + (i < total % order.length ? 1 : 0);
-          while (left > 0) {
-            var count = Math.min(limit, left);
-            jobs.push({ product_id: id, count: count });
-            left -= count;
-          }
-        });
+        jobs = plan(total);
+        var maxRetries = retryLimit(), sentRetries = 0;
+        if (total > 100 && !window.confirm('Send up to ' + requestLimit(jobs.length, total, maxRetries) + ' requests including retries to ' + model + '? OpenRouter charges may apply.')) return;
+        if (resume && !window.confirm('Discard the paused queue and start a new run? Previously saved drafts will stay saved.')) return;
+        resume = null;
+        $('#rw-recovery').hide();
         var options = {
-          csrf: csrf, batch_id: Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4),
+          output_limit: outputLimit(),
+          expected_model: model, csrf: csrf, batch_id: Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4),
           min_rating: $('#rw-min').val(), max_rating: $('#rw-max').val(), length: $('#rw-len').val(),
           tone: $('#rw-tone').val(), language: $('#rw-lang').val(), date_mode: $('#rw-dmode').val(),
           date_from: $('#rw-from').val(), date_to: $('#rw-to').val()
         };
-        var done = 0, fails = 0, errors = 0, added = 0, dups = 0;
-        var controls = $('#rw-toggle,#rw-run,#rw-n,#rw-scope,#rw-min,#rw-max,#rw-tone,#rw-lang,#rw-len,#rw-dmode,#rw-from,#rw-to,#rw-search,#rw-addcat,#rw-cat');
+        var done = 0, errors = 0, added = 0, dups = 0, failed = false, paused = false, pauseReason = '';
+        var controls = $('#rw-toggle,#rw-run,#rw-retry-limit,#rw-output,#rw-group,#rw-n,#rw-scope,#rw-min,#rw-max,#rw-tone,#rw-lang,#rw-len,#rw-dmode,#rw-from,#rw-to,#rw-search,#rw-addcat,#rw-cat');
         stop = false;
         history = [];
         running = true;
-        var started = Date.now(), retries = 0, tokens = 0, deadline = 0, stage = 'Starting', requestStart = 0;
+        var started = Date.now(), requests = 0, tokens = 0, deadline = 0, stage = 'Starting', requestStart = 0;
         function refresh() {
           var now = Date.now(), seconds = Math.floor((now - started) / 1000);
           $('#rw-time').text(Math.floor(seconds / 60) + 'm ' + seconds % 60 + 's');
@@ -229,10 +287,10 @@
         }
         function metrics() {
           var pct = Math.floor(done / total * 100);
-          $('#rw-percent').text(done + ' / ' + total + ' processed (' + pct + '%)');
-          $('#rw-bar').css('width', pct + '%');
+          $('#rw-percent').text(done + ' / ' + total + ' completed (' + pct + '%)');
+          $('#rw-bar').css('width', pct + '%').attr('aria-valuenow', pct).text(pct >= 10 ? pct + '%' : '');
           $('#rw-saved').text(added); $('#rw-dups').text(dups); $('#rw-left').text(total - done);
-          $('#rw-failed').text(done - added - dups); $('#rw-retries').text(retries); $('#rw-tokens').text(tokens);
+          $('#rw-retries').text(sentRetries); $('#rw-failed').text(errors); $('#rw-requests').text(requests); $('#rw-tokens').text(tokens);
           refresh();
         }
         function pause(ms, label) {
@@ -245,25 +303,55 @@
         metrics();
         controls.prop('disabled', true);
         $('#rw-stop,#rw-progress-panel').show(); $('#rw-view').hide(); $('#rw-log').text('');
-        $('#rw-bar').css('width','0%').text('0%');
+        function offerResume(id) {
+          var pending = total - done, pausedAt = Date.now();
+          $('#rw-recovery-info').text(pauseReason + ' for #' + id + '. ' + added + ' saved, ' +
+            dups + ' duplicates skipped. ' + pending + ' drafts remain including the interrupted request.');
+          $('#rw-resume').text('Resume ' + pending + ' one at a time');
+          $('#rw-recovery').show();
+          resume = function () {
+            var newLimit = retryLimit();
+            if (!window.confirm('Send up to ' + (pending * (newLimit + 1)) + ' new requests including retries to ' + model + '? No completed requests will be repeated.')) return;
+            resume = null;
+            var singles = [];
+            jobs.forEach(function (pendingJob) {
+              for (var i = 0; i < pendingJob.count; i++) singles.push({product_id:pendingJob.product_id,count:1});
+            });
+            jobs = singles;
+            maxRetries = newLimit;
+            options.output_limit = outputLimit();
+            failed = paused = stop = false;
+            running = true;
+            controls.prop('disabled', true);
+            $('#rw-recovery,#rw-view').hide();
+            $('#rw-stop').show();
+            started += Date.now() - pausedAt;
+            ticker = setInterval(refresh, 1000);
+            line('Resuming ' + pending + ' remaining drafts on ' + model + ', one per request.');
+            pause(3000, 'Resuming');
+          };
+        }
         function next() {
-          if (!jobs.length || stop || fails >= 3) {
+          if (!jobs.length || stop || failed) {
             running = false;
             clearInterval(ticker);
-            stage = fails >= 3 ? 'Stopped after three failed requests' : jobs.length ? 'Stopped' : errors ? 'Finished with errors' : 'Finished';
+            stage = paused ? 'Paused: ' + pauseReason : failed ? 'Stopped on error' : jobs.length ? 'Stopped' : 'Finished';
             requestStart = 0; deadline = 0; metrics();
             controls.prop('disabled', false);
             $('#rw-stop').hide(); $('#rw-view').show();
-            line((jobs.length ? 'Stopped. ' : 'Finished. ') + added + '/' + total + ' saved, ' + dups + ' duplicates, ' + errors + ' failed requests.');
+            if (paused) offerResume(jobs[0].product_id);
+            line(stage + '. ' + added + '/' + total + ' saved, ' + dups + ' duplicates, ' + errors + ' failed request(s), ' + sentRetries + ' retries sent.');
             return;
           }
-          var job = jobs.shift(), id = job.product_id, retry = 0;
-          var cursor = 0, result = null;
+          var job = jobs.shift(), id = job.product_id;
+          var cursor = 0, result = null, wait = 0;
+          var attempt = job.retry_number || 0;
+          if (attempt) sentRetries++;
           stage = 'Sending request'; requestStart = Date.now();
-          if (job.attempt) retries++;
-          $('#rw-current').text('#' + id + ' ' + names[id] + ' | ' + job.count + ' drafts | attempt ' + ((job.attempt || 0)+1) + ' of 3');
-          $('#rw-model').text('Awaiting model selection');
-          line('#' + id + ' ' + names[id] + ' | requesting ' + job.count);
+          requests++;
+          $('#rw-current').text('#' + id + ' ' + names[id] + ' | ' + job.count + ' draft(s) | request ' + requests + (attempt ? ' | retry ' + attempt + '/' + maxRetries : ''));
+          $('#rw-model').text('Selected model: ' + model);
+          line('#' + id + ' ' + names[id] + ' | requesting ' + job.count + (attempt ? ' | retry ' + attempt + '/' + maxRetries : ''));
           metrics();
           function consume(text, final) {
             var lines = text.slice(cursor).split('\n');
@@ -275,43 +363,85 @@
               try { event = JSON.parse(raw); } catch (ignored) { return; }
               if (!event || !event.stage) { result = event; return; }
               stage = event.stage;
+              if (event.limit) stage += ' | output limit ' + event.limit;
+              if (event.format) stage += ' | ' + event.format;
+              if (event.output != null) stage += ' | output tokens ' + event.output;
+              if (event.reasoning != null) stage += ' | reasoning tokens ' + event.reasoning;
+              if (event.finish) stage += ' | finish ' + event.finish;
+              if (event.reply_bytes != null) stage += ' | reply ' + event.reply_bytes + ' bytes';
               if (event.characters) stage += ' | ' + event.characters + ' characters';
               if (event.item) stage += ' | ' + event.item + '/' + event.count;
               if (event.tokens) tokens += event.tokens;
               if (event.route) $('#rw-model').text('Requested route: ' + event.route);
-              line(stage + (event.route ? ' | ' + event.route : ''));
+              line(stage + (event.route ? ' | ' + event.route : '') +
+                (Number.isInteger(event.elapsed_ms) ? ' | server +' + (event.elapsed_ms / 1000).toFixed(1) + 's' : ''));
               metrics();
             });
           }
-          $.ajax({ url: base + '/generate&user_token=' + token, type: 'POST', dataType: 'text', timeout: 75000,
+          $.ajax({ url: base + '/generate&user_token=' + token, type: 'POST', dataType: 'text', timeout: 105000,
             xhrFields: { onprogress: function (e) { consume(e.target.responseText, false); } },
             data: $.extend({}, options, job, {stream: 1, source: sources[id] || ''})
           }).done(function (text) {
             consume(text, true);
             var r = result;
             if (r && r.route) $('#rw-model').text('Model: ' + r.route + ' | ' + r.ms + ' ms');
-            if (r && r.route) line('Model ' + r.route + ' | ' + r.ms + ' ms | attempt ' + ((job.attempt || 0) + 1));
+            if (r && r.route) line('Model ' + r.route + ' | ' + r.ms + ' ms');
             if (r && r.ok && String(r.product_id) === String(id) && r.batch_id === options.batch_id) {
               sources[id] = r.source;
-              fails = 0; added += r.added; dups += r.duplicates;
+              added += r.added; dups += r.duplicates;
               line('Saved ' + r.added + ' for #' + id + ' | duplicates ' + r.duplicates);
             } else {
-              if (r && r.retry && !stop && (job.attempt || 0) < 2) {
-                retry = r.wait * 1000;
-                job.attempt = (job.attempt || 0) + 1;
+              failed = true;
+              errors++;
+              line('Failed #' + id + ': ' + ((r && r.error) || 'Unexpected response. Check the saved drafts and admin session.'));
+              // Only replay a server-confirmed pre-write failure for this exact job.
+              if (r && r.ok === false && (r.code === 'output_limit' || r.code === 'retryable') &&
+                  r.batch_id === options.batch_id && String(r.product_id) === String(id) &&
+                  r.count === job.count && r.route === model && r.source &&
+                  (!sources[id] || sources[id] === r.source) &&
+                  !(r.basic_request === true && options.basic_request)) {
+                sources[id] = r.source;
                 jobs.unshift(job);
-                line(r.error + ' Retrying free routing in ' + r.wait + ' seconds.');
-                return;
+                if (r.basic_request === true) {
+                  options.basic_request = '1';
+                  line('Any further requests in this queue will use only the selected model, messages and output limit. Product checks stay on.');
+                }
+                if (r.code === 'retryable' && !stop && attempt < maxRetries &&
+                    Number.isInteger(r.wait) && r.wait >= 0 && r.wait <= 86400) {
+                  wait = Math.max(r.wait, Math.min(60, 3 * Math.pow(2, attempt)));
+                  job.retry_number = attempt + 1;
+                  if (r.retry_singles === true && job.count > 1) {
+                    var splitCount = job.count;
+                    job.count = 1;
+                    // Every draft in the rejected group already used the same attempts.
+                    for (var i = 1; i < splitCount; i++) {
+                      jobs.splice(i, 0, {product_id: id, count: 1, retry_number: job.retry_number});
+                    }
+                    line('Retrying ' + splitCount + ' unfinished drafts one at a time.');
+                  }
+                  failed = false;
+                  line('Retry ' + job.retry_number + '/' + maxRetries + ' in ' + wait + 's on ' + model + '.');
+                } else {
+                  paused = true;
+                  pauseReason = r.code === 'output_limit' ? 'Output limit reached' :
+                    stop ? 'Stopped' : !maxRetries ? 'Retries off' : attempt >= maxRetries ? 'Retry limit reached' : 'Provider delay too long';
+                }
               }
-              fails++; errors++; line('Failed #' + id + ': ' + ((r && r.error) || 'Mismatched response'));
             }
-          }).fail(function (x) { fails++; errors++; line('Failed #' + id + ' HTTP ' + x.status); })
+          }).fail(function (x) {
+            failed = true;
+            errors++;
+            line('Connection failed for #' + id + ' (HTTP ' + x.status + '). Check saved drafts before starting again.');
+          })
           .always(function () {
             requestStart = 0;
-            if (retry) { pause(retry, 'Waiting to retry'); return; }
-            done += job.count;
+            if (!failed && !wait) done += job.count;
             metrics();
-            if (jobs.length && !stop && fails < 3) pause(3000, 'Waiting for next request');
+            if (wait && !stop) {
+              pause(wait * 1000, 'Retry ' + job.retry_number + '/' + maxRetries + ' for #' + id);
+              return;
+            }
+            if (jobs.length && !stop && !failed) pause(3000, 'Waiting for next request');
             else next();
           });
         }
@@ -326,10 +456,10 @@
     <form class="form-inline" method="get" action="index.php" style="margin-bottom:15px">
       <input type="hidden" name="route" value="extension/module/review_workspace"><input type="hidden" name="user_token" value="{{ token|e }}"><input type="hidden" name="tab" value="drafts">
       <select name="d_status" class="form-control"><option value="0"{% if filter.status == '0' %} selected{% endif %}>Active drafts</option><option value="1"{% if filter.status == '1' %} selected{% endif %}>Rejected</option><option value="all"{% if filter.status == 'all' %} selected{% endif %}>All</option></select>
-      <input type="text" name="d_q" value="{{ filter.q|e }}" class="form-control" placeholder="Search author or text">
+      <input type="text" name="d_q" value="{{ filter.q|e }}" class="form-control" placeholder="Search alias or text">
       <input type="number" name="d_product" value="{{ filter.product|e }}" class="form-control" placeholder="Product ID" style="width:120px">
       <button class="btn btn-default"><i class="fa fa-filter"></i> Filter</button>
-      <a class="btn btn-default pull-right" href="{{ export_url|e }}"><i class="fa fa-download"></i> Export CSV</a>
+      <a class="btn btn-default pull-right" href="{{ export_url|e }}"><i class="fa fa-download"></i> Export editorials CSV</a>
     </form>
     <form method="post" action="{{ form_url|e }}">
       <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="draft_bulk">
@@ -343,7 +473,7 @@
         <button name="do" value="delete" class="btn btn-danger btn-sm" onclick="return confirm('Delete selected drafts permanently?')"{% if not can_modify %} disabled{% endif %}>Delete</button>
       </div>
       <div class="table-responsive"><table class="table table-bordered table-hover">
-        <thead><tr><th style="width:30px"></th><th>Product</th><th>Author</th><th>Rating</th><th>Text</th><th>Sample date</th><th></th></tr></thead>
+        <thead><tr><th style="width:30px"></th><th>Product</th><th>Alias</th><th>Rating</th><th>Text</th><th>Sample date</th><th></th></tr></thead>
         <tbody>
         {% for r in rows %}
           <tr{% if r.status == 1 %} class="danger"{% endif %}>
@@ -366,7 +496,7 @@
       <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="draft_update"><input type="hidden" name="draft_id" id="rw-did">
       <div class="modal-header"><button type="button" class="close" data-dismiss="modal">&times;</button><h4 class="modal-title">Edit synthetic draft</h4></div>
       <div class="modal-body">
-        <div class="form-group"><label>Author</label><input name="author" id="rw-eauthor" class="form-control" maxlength="64"></div>
+        <div class="form-group"><label>Alias</label><input name="author" id="rw-eauthor" class="form-control" maxlength="64"></div>
         <div class="form-group"><label>Rating</label><select name="rating" id="rw-erating" class="form-control"><option>1</option><option>2</option><option>3</option><option>4</option><option>5</option></select></div>
         <div class="form-group"><label>Text</label><textarea name="text" id="rw-etext" class="form-control" rows="6" maxlength="1500"></textarea></div>
       </div>
@@ -410,7 +540,7 @@
           <tr>
             <td><input type="checkbox" name="ids[]" value="{{ r.review_id }}"></td>
             <td>{{ r.product|e }}</td><td>{{ r.author|e }}</td>
-            <td>{{ r.rating }} <i class="fa fa-star text-warning"></i></td>
+            <td>{% if r.rating >= 1 and r.rating <= 5 %}{{ r.rating }} <i class="fa fa-star text-warning"></i>{% else %}Unrated{% endif %}</td>
             <td><div class="rw-text">{{ r.text|e }}</div></td>
             <td>{% if r.status %}<span class="label label-success">Published</span>{% else %}<span class="label label-warning">Pending</span>{% endif %}</td>
             <td>{{ r.date_added|e }}</td>
@@ -430,7 +560,9 @@
       <div class="col-md-6">
         <div class="panel panel-default"><div class="panel-heading"><i class="fa fa-upload"></i> Import genuine customer feedback</div><div class="panel-body">
           <p>For feedback received by email, WhatsApp or other channels. Rows are added to OpenCart reviews as <strong>pending</strong> so you can check and approve them in the Review Manager.</p>
-          <p class="text-muted">CSV columns: <code>product_id, author, text, rating, date</code> (header row optional; date optional, keep the customer's original date). Max 500 rows / 1 MB.</p>
+          <p class="text-muted">Import original customer feedback here. Manage AI editorial drafts in Synthetic Drafts.</p>
+          <p class="text-muted">Include <code>product_id</code> and <code>text</code>. You may reuse an editorial export for replacement customer feedback. The customer name, rating and date are optional. Without headers, use <code>product_id, text</code> or <code>product_id, author, text, rating, date</code>. Max 500 rows and 1 MB.</p>
+          <p class="text-muted">Rows without a name use Anonymous. Rows without a rating stay pending until you enter the customer's actual rating in OpenCart.</p>
           <form method="post" enctype="multipart/form-data" action="{{ self_url|e }}">
             <input type="hidden" name="csrf" value="{{ csrf|e }}"><input type="hidden" name="rw_action" value="import">
             <div class="form-group"><label>CSV file</label><input type="file" name="csv" accept=".csv,text/csv"></div>
@@ -483,14 +615,19 @@
             <div class="form-group"><label>API base URL (fixed)</label><input class="form-control" readonly value="{{ api_base|e }}"><p class="help-block">Bearer-token authentication. All requests are made server-side with SSL verification.</p></div>
             <div class="form-group"><label for="rw-key">API key</label>
               <div class="input-group"><input id="rw-key" class="form-control" type="password" name="api_key" autocomplete="new-password" placeholder="{% if key_set %}Saved - leave blank to keep{% else %}sk-or-v1-...{% endif %}"><span class="input-group-btn"><button type="button" id="rw-show" class="btn btn-default"><i class="fa fa-eye"></i> Show</button></span></div></div>
-            <div class="form-group"><label>Model</label>
-              <select class="form-control" name="model">
-                <option value="openrouter/free"{% if model == 'openrouter/free' %} selected{% endif %}>Automatic free routing (openrouter/free)</option>
-                <option value="openrouter/auto"{% if model == 'openrouter/auto' %} selected{% endif %}>Automatic smart routing (openrouter/auto) - may use paid models</option>
-                {% if model != 'openrouter/free' and model != 'openrouter/auto' and not models[model] %}<option value="{{ model|e }}" selected>{{ model|e }} (current)</option>{% endif %}
-                {% for id,m in models %}<option value="{{ id|e }}"{% if id == model %} selected{% endif %}>{% if m.free %}[free] {% endif %}{{ m.name|e }} ({{ id|e }})</option>{% endfor %}
-              </select><p class="help-block">Use "Fetch models" on the right to fill this list.</p></div>
-            <div class="checkbox"><label><input type="checkbox" name="allow_paid" value="1"{% if allow_paid %} checked{% endif %}> Allow paid models (off by default; free models only)</label></div>
+            <div class="form-group">
+              <label for="rw-model-id">OpenRouter model ID</label>
+              <input id="rw-model-id" type="text" maxlength="200" name="model" class="form-control" value="{{ model|e }}" placeholder="provider/model-name" autocomplete="off">
+              {% if models %}
+                <label for="rw-catalog" style="margin-top:10px">Choose from fetched models</label>
+                <select id="rw-catalog" class="form-control">
+                  <option value="">Select a model to fill the ID above</option>
+                  {% for id,m in models %}<option value="{{ id|e }}">{{ id|e }}{% if m.structured %} (structured output){% endif %}</option>{% endfor %}
+                </select>
+                <script>$('#rw-catalog').on('change', function () { if (this.value) $('#rw-model-id').val(this.value); });</script>
+              {% endif %}
+              <p class="help-block">Paste a specific paid or free model ID, or save your key and click Fetch models. Save settings after choosing. OpenRouter enforces your account guardrails and billing. Automatic routers are disabled.</p>
+            </div>
             <div class="form-group"><label>Max drafts per product per request</label><input type="number" name="max_per_product" min="1" max="5" value="{{ max_per_product }}" class="form-control" style="width:100px"></div>
             <div class="checkbox"><label><input type="checkbox" name="clear_key" value="1"> Remove stored key</label></div>
             <button class="btn btn-primary"{% if not can_modify %} disabled{% endif %}><i class="fa fa-save"></i> Save settings</button>
@@ -504,10 +641,10 @@
           {% if connection %}<div class="alert alert-success">Last test passed ({{ connection.time|e }})<br>Model: {{ connection.model|e }}</div>{% endif %}
           {% if connection_error %}<div class="alert alert-danger">{{ connection_error|e }}</div>{% endif %}
           <form method="post" action="{{ self_url|e }}"><input type="hidden" name="csrf" value="{{ csrf|e }}">
-            <button name="rw_action" value="test" class="btn btn-success btn-block"{% if not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-check"></i> Test AI connection</button>
+            <button name="rw_action" value="test" class="btn btn-success btn-block"{% if not model or not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-check"></i> Test AI connection</button>
             <button name="rw_action" value="fetch_models" class="btn btn-default btn-block" style="margin-top:8px"{% if not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-refresh"></i> Fetch models</button>
           </form>
-          <p class="help-block">The test sends one tiny request. Model discovery is cached for 24 hours per session.</p>
+          <p class="help-block">The test uses the saved model and may incur charges. Model discovery is cached for 24 hours per session.</p>
         </div></div>
       </div>
     </div>
@@ -515,7 +652,7 @@
 
     {# ===================== LOGS ===================== #}
     {% elseif tab == 'logs' %}
-    <div class="alert alert-info"><strong>AI diagnostics</strong> &middot; Look for ai_debug entries. 429 means capacity or quota, 401 means check your key. Failed validation leaves the request unsaved. Generation tries up to three times using free routes.</div>
+    <div class="alert alert-info"><strong>AI diagnostics</strong> &middot; Look for ai_debug entries. 429 means capacity or quota, 401 means check your key. Failed validation leaves the request unsaved. Retryable errors use the selected limit. Permission and billing errors stop immediately. Check saved drafts before starting again.</div>
     <div class="table-responsive"><table class="table table-bordered table-condensed">
       <thead><tr><th>Date</th><th>User</th><th>Action</th><th>Detail</th><th>Tokens in/out</th><th>Cost</th></tr></thead>
       <tbody>

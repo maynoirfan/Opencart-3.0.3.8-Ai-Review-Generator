@@ -1,6 +1,6 @@
 <?php
 /**
- * Review Workspace Pro 3.8.0 - data layer (admin only).
+ * Review Workspace Pro 3.8.11 - data layer (admin only).
  * Synthetic drafts live in their own table and are never written to the native review table.
  */
 class ModelExtensionModuleReviewWorkspace extends Model {
@@ -132,41 +132,89 @@ class ModelExtensionModuleReviewWorkspace extends Model {
         return trim(preg_replace('/\s+/u', ' ', $text));
     }
 
-    public function isDuplicate($product_id, $text) {
-        $norm = $this->normalize($text);
-        $hash = md5($norm);
+    private function reviewWords($text) {
+        $text = function_exists('mb_strtolower') ? mb_strtolower($text, 'UTF-8') : strtolower($text);
+        // Compare spaced words and individual characters in Chinese and Japanese text.
+        $text = preg_replace('/[\p{Han}\p{Hiragana}\p{Katakana}]/u', ' $0 ', $text);
+        preg_match_all('/[\p{L}\p{M}\p{N}]+/u', $text, $words);
+        return $words[0];
+    }
+
+    private function wordPairs($words) {
+        $pairs = array();
+        for ($i = 1; $i < count($words); $i++) {
+            $pair = $words[$i - 1].' '.$words[$i];
+            $pairs[$pair] = ($pairs[$pair] ?? 0) + 1;
+        }
+        return $pairs;
+    }
+
+    private function reviewNumbers($text) {
+        preg_match_all('/\p{N}+(?:[.,-]\p{N}+)*/u', $text, $numbers);
+        sort($numbers[0], SORT_STRING);
+        return $numbers[0];
+    }
+
+    public function isDuplicate($product_id, $text, $evidence = '') {
         $pid = (int)$product_id;
-        if ($this->db->query("SELECT draft_id FROM " . $this->t('rw_draft') . " WHERE product_id = '" . $pid . "' AND text_hash = '" . $hash . "' LIMIT 1")->num_rows) {
-            return true;
-        }
-        $pool = array();
-        foreach ($this->db->query("SELECT `text` FROM " . $this->t('rw_draft') . " WHERE product_id = '" . $pid . "' ORDER BY draft_id DESC LIMIT 60")->rows as $r) {
-            $pool[] = $r['text'];
-        }
-        foreach ($this->db->query("SELECT `text` FROM `" . DB_PREFIX . "review` WHERE product_id = '" . $pid . "' ORDER BY review_id DESC LIMIT 60")->rows as $r) {
-            $pool[] = html_entity_decode($r['text'], ENT_QUOTES, 'UTF-8');
-        }
-        $a = function_exists('mb_substr') ? mb_substr($norm, 0, 300, 'UTF-8') : substr($norm, 0, 300);
-        foreach ($pool as $other) {
-            $n = $this->normalize($other);
-            if ($n === $norm) {
-                return true;
+        $drafts = $this->t('rw_draft');
+        $hash = md5($this->normalize($text));
+        $words = $this->reviewWords($text);
+        $numbers = $this->reviewNumbers($text);
+        $pairs = $this->wordPairs($words);
+        $withoutEvidence = $evidence !== '' && strpos($text, $evidence) !== false
+            ? $this->wordPairs($this->reviewWords(str_replace($evidence, ' ', $text))) : null;
+
+        // Reuse indexed hashes to find older drafts. Compare the text before declaring a match.
+        $candidates = $this->db->query("SELECT `text` FROM $drafts WHERE product_id=$pid AND text_hash='$hash'")->rows;
+        $recentDrafts = $this->db->query("SELECT `text` FROM $drafts WHERE product_id=$pid AND text_hash<>'$hash' ORDER BY draft_id DESC LIMIT 100")->rows;
+        $recentReviews = $this->db->query("SELECT `text` FROM " . $this->t('review') . " WHERE product_id=$pid ORDER BY review_id DESC LIMIT 100")->rows;
+        foreach (array_merge($candidates, $recentDrafts, $recentReviews) as $row) {
+            $other = html_entity_decode($row['text'], ENT_QUOTES, 'UTF-8');
+            if ($numbers !== $this->reviewNumbers($other)) continue;
+            $otherWords = $this->reviewWords($other);
+            if ($words === $otherWords) return true;
+
+            $left = $pairs;
+            if ($withoutEvidence !== null && strpos($other, $evidence) !== false) {
+                // A shared source quote is expected. Judge the surrounding prose.
+                $left = $withoutEvidence;
+                $otherWords = $this->reviewWords(str_replace($evidence, ' ', $other));
             }
-            $b = function_exists('mb_substr') ? mb_substr($n, 0, 300, 'UTF-8') : substr($n, 0, 300);
-            similar_text($a, $b, $pct);
-            if ($pct >= 80) {
-                return true;
+            $right = $this->wordPairs($otherWords);
+            $overlap = 0;
+            foreach (array_intersect_key($left, $right) as $pair => $frequency) {
+                $overlap += min($frequency, $right[$pair]);
             }
+            if ($overlap >= 8 && $overlap >= 0.8 * max(array_sum($left), array_sum($right))) return true;
         }
         return false;
     }
 
     /* ---------- synthetic drafts ---------- */
 
-    public function addDraft($d) {
-        $this->db->query("INSERT INTO " . $this->t('rw_draft') . " SET batch_id = '" . $this->db->escape($d['batch_id']) . "', product_id = '" . (int)$d['product_id'] . "', author = '" . $this->db->escape($d['author']) . "', `text` = '" . $this->db->escape($d['text']) . "', rating = '" . (int)$d['rating'] . "', language = '" . $this->db->escape($d['language']) . "', tone = '" . $this->db->escape($d['tone']) . "', length = '" . $this->db->escape($d['length']) . "', model = '" . $this->db->escape($d['model']) . "', status = 0, text_hash = '" . md5($this->normalize($d['text'])) . "', sample_date = '" . $this->db->escape($d['sample_date']) . "', date_added = NOW()");
-        $id = (int)$this->db->getLastId();
-        $this->db->query("INSERT INTO ".$this->t('rw_editorial')." SET draft_id=$id, source_hash='".$this->db->escape($d['source_hash'])."'");
+    public function addDraft($d, $evidence = '') {
+        // Hold the same lock for the duplicate check and insert across admin sessions.
+        $lock = fopen(DIR_STORAGE.'review_workspace_draft.lock', 'c');
+        if (!$lock) throw new Exception('Cannot open the draft save lock.');
+        try {
+            if (!flock($lock, LOCK_EX)) throw new Exception('Cannot acquire the draft save lock.');
+            if ($this->isDuplicate($d['product_id'], $d['text'], $evidence)) return false;
+
+            $this->db->query('START TRANSACTION');
+            try {
+                $this->db->query("INSERT INTO " . $this->t('rw_draft') . " SET batch_id = '" . $this->db->escape($d['batch_id']) . "', product_id = '" . (int)$d['product_id'] . "', author = '" . $this->db->escape($d['author']) . "', `text` = '" . $this->db->escape($d['text']) . "', rating = '" . (int)$d['rating'] . "', language = '" . $this->db->escape($d['language']) . "', tone = '" . $this->db->escape($d['tone']) . "', length = '" . $this->db->escape($d['length']) . "', model = '" . $this->db->escape($d['model']) . "', status = 0, text_hash = '" . md5($this->normalize($d['text'])) . "', sample_date = '" . $this->db->escape($d['sample_date']) . "', date_added = NOW()");
+                $id = (int)$this->db->getLastId();
+                $this->db->query("INSERT INTO ".$this->t('rw_editorial')." SET draft_id=$id, source_hash='".$this->db->escape($d['source_hash'])."'");
+                $this->db->query('COMMIT');
+                return true;
+            } catch (Throwable $error) {
+                $this->db->query('ROLLBACK');
+                throw $error;
+            }
+        } finally {
+            fclose($lock);
+        }
     }
 
     public function publishEditorial($ids, $versions, $show) {
@@ -278,11 +326,14 @@ class ModelExtensionModuleReviewWorkspace extends Model {
 
     public function setReviewStatus($ids, $status) {
         $list = $this->idList($ids);
+        $affected = 0;
         if ($list !== '') {
-            $this->db->query("UPDATE `" . DB_PREFIX . "review` SET status = '" . (int)$status . "', date_modified = NOW() WHERE review_id IN (" . $list . ")");
+            $rated = $status ? ' AND rating BETWEEN 1 AND 5' : '';
+            $this->db->query("UPDATE `" . DB_PREFIX . "review` SET status = '" . (int)$status . "', date_modified = NOW() WHERE review_id IN (" . $list . ")" . $rated);
+            $affected = $this->db->countAffected();
             $this->cache->delete('product');
         }
-        return $list === '' ? 0 : $this->db->countAffected();
+        return $affected;
     }
 
     public function deleteReviews($ids) {
@@ -298,6 +349,22 @@ class ModelExtensionModuleReviewWorkspace extends Model {
     public function addPendingReview($product_id, $author, $text, $rating, $date) {
         $this->db->query("INSERT INTO `" . DB_PREFIX . "review` SET author = '" . $this->db->escape($author) . "', product_id = '" . (int)$product_id . "', customer_id = '0', `text` = '" . $this->db->escape($text) . "', rating = '" . (int)$rating . "', status = '0', date_added = '" . $this->db->escape($date) . "', date_modified = NOW()");
         $this->cache->delete('product');
+    }
+
+    public function isEditorialReviewInput($productId, $text, $draftId, $markedEditorial) {
+        $normalized = $this->normalize($text);
+        $hash = md5($normalized);
+        $productId = (int)$productId;
+        $draftId = (int)$draftId;
+        $condition = "(product_id=$productId AND text_hash='$hash')";
+        if ($draftId > 0) $condition .= " OR draft_id=$draftId";
+        $matches = $this->db->query("SELECT draft_id, `text` FROM " . $this->t('rw_draft') . " WHERE " . $condition)->rows;
+        $replaced = false;
+        foreach ($matches as $row) {
+            if ($this->normalize($row['text']) === $normalized) return true;
+            if ((int)$row['draft_id'] === $draftId) $replaced = true;
+        }
+        return $markedEditorial && !$replaced;
     }
 
     public function reviewTextExists($product_id, $plain) {
