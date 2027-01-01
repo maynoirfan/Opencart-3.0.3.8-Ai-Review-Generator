@@ -31,7 +31,7 @@ class SampleGenerator extends ControllerExtensionModuleReviewWorkspace {
     public $mode = '', $sent, $payload, $calls = 0;
     public $fixture;
     protected function apiRequest($path,$body=null) {
-        if ($path==='/models/user' && $this->mode==='fetch') {
+        if (strpos($path,'/models/user')===0 && $this->mode==='fetch') {
             return ['data'=>[['id'=>'openrouter/free'],['id'=>'openrouter/auto'],['id'=>'vendor/paid','supported_parameters'=>['structured_outputs']],['id'=>'vendor/test:free']]];
         }
         if ($path !== '/chat/completions' || isset($body['models'])) throw new RuntimeException('Unexpected discovery or fallback');
@@ -39,6 +39,7 @@ class SampleGenerator extends ControllerExtensionModuleReviewWorkspace {
         $this->payload = $body;
         if ($this->fixture) return $this->decodeResponse(...$this->fixture);
         if ($this->mode==='test') return ['choices'=>[['message'=>['content'=>'OK']]]];
+        if ($this->mode==='test_parts') return ['choices'=>[['message'=>['content'=>[['type'=>'text','text'=>'OK']]]]]];
         if ($this->mode==='polish') return ['choices'=>[['message'=>['content'=>'["Edited sample"]']]]];
         if ($this->mode==='capacity') throw new ReviewWorkspaceRetryable('OpenRouter HTTP 429. Rate limit',45);
         if ($this->mode==='key') throw new Exception('OpenRouter HTTP 401. Invalid API key');
@@ -59,6 +60,8 @@ class SampleGenerator extends ControllerExtensionModuleReviewWorkspace {
         if ($this->mode==='changed') $this->model_extension_module_review_workspace->desc='Changed description';
         if ($this->mode==='invalid') return ['choices'=>[['message'=>['content'=>'{broken']]]];
         if ($this->mode==='empty') return ['choices'=>[['message'=>['content'=>'']]]];
+        if ($this->mode==='parts') return ['choices'=>[['message'=>['content'=>[['type'=>'text','text'=>json_encode($items)]]]]]];
+        if ($this->mode==='too_long') $items[0]['text']='The lined pages leave space for notes. '.str_repeat('Notebook detail. ',$this->mode==='too_long'?30:0);
         if ($this->mode==='truncated') return ['choices'=>[['finish_reason'=>'length','message'=>['content'=>'[]']]]];
         if ($this->mode==='refused') return ['choices'=>[['finish_reason'=>'content_filter']]];
         if ($this->mode==='repeat') $items[$last]=$items[0];
@@ -130,6 +133,13 @@ foreach (['wrong','mixed','model','short','repeat','marker','placeholder_prefix'
     $c->mode=$mode;
     check(!$c->run(3)['ok'] && !$m->drafts,'Reject entire response: '.$mode);
 }
+$m->desc='Notebook with lined pages';
+$c->mode='too_long';
+$tooLong=$c->run(1,['length'=>'short']);
+check(!$tooLong['ok'] && strpos($tooLong['error'],'characters of text')!==false && !$m->drafts,'Reject a short draft that exceeds the short length cap');
+$c->mode='parts';
+check($c->run(1)['ok'] && $m->drafts,'Accept draft JSON returned as content parts');
+$m->drafts=[];
 $c->mode='';
 $m->desc='';
 check(!$c->run(2)['ok'],'Skip empty description');
@@ -222,6 +232,19 @@ foreach (['<html>Private server error</html>', '{"error":{"message":"Guardrail b
 }
 $c->fixture=['{"error":{"code":400,"message":"Unsupported temperature"}}',200,0];
 check(empty($c->run(2)['code']), 'No replay of a response that failed after HTTP 200');
+$c->fixture=['<html>Private gateway page</html>',200,0];
+$invalid=$c->run(2);
+check(!$invalid['ok'] && $invalid['code']==='retryable' && strpos($invalid['error'],'Private')===false,'Treat a non-JSON 200 body as a safe retryable provider error');
+$c->fixture=['{"error":{"code":409,"message":"Private conflict"}}',409,0];
+$conflict=$c->run(2);
+check(!$conflict['ok'] && empty($conflict['code']) && strpos($conflict['error'],'Private')===false && count($m->drafts)===$before,
+    'Do not auto-retry an OpenRouter 409 without a confirmed pre-write completion');
+foreach ([520,522,524] as $gateway) {
+    $c->fixture=['{"error":{"message":"Private gateway failure"}}',$gateway,0];
+    $ambiguous=$c->run(2);
+    check(!$ambiguous['ok'] && empty($ambiguous['code']) && strpos($ambiguous['error'],'Private')===false && count($m->drafts)===$before,
+        'Keep HTTP '.$gateway.' out of automatic retries');
+}
 foreach (['Unsupported temperature'=>'Temperature', 'Invalid JSON schema'=>'Structured output',
     'Unknown reasoning.max_tokens'=>'Reasoning'] as $detail=>$label) {
     $c->fixture=[json_encode(['error'=>['message'=>$detail]]),400,0];
@@ -255,10 +278,17 @@ check(end($m->drafts)['text']==='The lined pages leave space for notes.'
     && preg_match('/^[A-Za-z]+ [A-Z]\.$/',end($m->drafts)['author']),
     'Keep verified prose and replace the provider author with a private alias');
 $prompt = $c->payload['messages'][0]['content'];
+$userProduct = json_decode($c->payload['messages'][1]['content'], true);
 check(strpos($prompt,'a practical use supported by the description')!==false
     && strpos($prompt,'Preserve numbers, conditions and uncertainty')!==false
     && strpos($prompt,'Never invent personal experience, purchases, endorsements')!==false
-    && strpos($prompt,'check each claim against the source')!==false,
+    && strpos($prompt,'check each claim against the source')!==false
+    && strpos($prompt,'Prefer short notes')!==false
+    && strpos($prompt,'Name the product from the untrusted user product data')!==false
+    && strpos($prompt,'Notebook')===false
+    && strpos($prompt,'The selected product is')===false
+    && ($userProduct['product']['name'] ?? '')==='Notebook'
+    && strpos($prompt,'Ground every sentence in this catalog description')!==false,
     'Guide editorial writing towards useful, specific prose with preserved facts and caveats');
 $c->mode='single';
 check($c->run(1)['ok'],'Accept a single valid draft object');
@@ -313,7 +343,8 @@ foreach (['dashboard','generator','drafts','reviews','genuine','settings','logs'
     $html=$twig->render('extension/module/review_workspace.twig',['tab'=>$tab,'model'=>'vendor/paid','models'=>['vendor/paid'=>['name'=>'Paid','structured'=>true]],'enabled'=>true,'max_per_product'=>5,'key_set'=>true,'can_modify'=>true,'token'=>'sample','csrf'=>'sample']);
     check(strlen($html)>500,'Render '.$tab);
     if ($tab==='settings') check(strpos($html,'name="allow_paid"')===false && strpos($html,'id="rw-model-id"')!==false,'Model ID field without paid toggle');
-    if ($tab==='generator') check(strpos($html,'max="100"')!==false && strpos($html,'Start manual queue')!==false,'Queue controls');
+    if ($tab==='generator') check(strpos($html,'max="100"')!==false && strpos($html,'Start manual queue')!==false && strpos($html,'value="short" selected')!==false,'Queue controls');
+    if ($tab==='genuine') check(strpos($html,"\$('#rw-psearch').val()")!==false && strpos($html,"\$('#rw-search').val()")===false,'Genuine product search reads the copy-edit field');
     if (!empty($argv[3])) {
         preg_match_all('~<script>(.*?)</script>~s',$html,$matches);
         file_put_contents($argv[3].'/'.$tab.'.js',implode("\n",$matches[1]));
@@ -345,7 +376,25 @@ $settings=$settingsPost('settings',['model'=>'manual/paid-v2.1']);
 check($settings['model']==='manual/paid-v2.1' && $settings['key_set'],'Save manual ID without changing key');
 check($settingsPost('settings',['model'=>'openrouter/free'])['model']==='manual/paid-v2.1','Refuse automatic model on save');
 $c->mode='test';
-check($settingsPost('test')['connection'] && $c->payload['model']==='manual/paid-v2.1','Connection test uses saved paid ID');
+check($settingsPost('test')['connection'] && $c->payload['model']==='manual/paid-v2.1' && $c->payload['max_tokens']>=256,'Connection test uses saved paid ID');
+$c->mode='test_parts';
+check($settingsPost('test')['connection'] && $c->payload['model']==='manual/paid-v2.1','Connection test accepts content parts');
+foreach ([
+    'Bearer fixture-key',
+    '"Bearer fixture-key-123"',
+    "\xEF\xBB\xBFBearer fixture-key",
+    "\xE2\x80\x8BBearer fixture-key",
+    "Bearer\xC2\xA0fixture-key",
+    "Bearer\xE2\x80\x8Bfixture-key",
+    '"fixture-key"'
+] as $pasted) {
+    $expected = strpos($pasted, 'fixture-key-123') !== false ? 'fixture-key-123' : 'fixture-key';
+    $savedKey=$settingsPost('settings',['model'=>'manual/paid-v2.1','api_key'=>$pasted]);
+    check($savedKey['key_set'] && $savedKey['model']==='manual/paid-v2.1'
+        && $c->model_setting_setting->settings['module_review_workspace_ai_key']===$expected,
+        'Save a pasted key after stripping quotes, Bearer, and copy-paste marks');
+}
+$settingsPost('settings',['model'=>'manual/paid-v2.1','api_key'=>'fixture-key']);
 $c->mode='polish';
 $polish = new ReflectionMethod(ControllerExtensionModuleReviewWorkspace::class,'polish');
 $polish->invoke($c,'Notebook',['Sample']);

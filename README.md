@@ -12,14 +12,14 @@ The module defaults to enabled on install and when upgrading an installation wit
 
 ## Choose a model
 
-Open Review Workspace Pro from the admin dashboard. In OpenRouter Settings, save the API key. Paste a specific paid or free model ID, or click **Fetch models** to load the account list, select an ID and save. Test AI connection sends a small request to the saved model. Your OpenRouter guardrails, permissions and credit limits still apply. Requests can incur charges even when a draft is rejected.
+Open Review Workspace Pro from the admin dashboard. In OpenRouter Settings, save the API key. Paste a specific paid or free model ID, or click **Fetch models** to load the account list, select an ID and save. Test AI connection sends a small request to the saved model and accepts either a string reply or content parts. Your OpenRouter guardrails, permissions and credit limits still apply. Requests can incur charges even when a draft is rejected. Hosts with a short PHP time limit need enough runtime for the 90-second OpenRouter timeout.
 
 If 3.3.3 used an automatic router, the model field starts blank. Existing named IDs stay selected. Test, copy editing and generation use the same saved model. Automatic model selection and switching are disabled. A queue stops if the saved ID changes. Fetching the model list is optional. Only models that report structured output support in the fetched account list receive a JSON schema.
 
 ## Manual generator
 Choose 1 to 100 drafts total or per product. Each request handles one product and one language. The default is one draft per request. Group up to five to reduce calls. Check the planned request count before starting. Every item in a group must pass validation before saving starts. Duplicates of saved reviews are skipped. Keep the tab open. Stop leaves completed requests saved. No automatic product-save trigger exists.
 
-The generator uses the current catalog translation, up to 12,000 cleaned characters. Output language is configurable. A supporting phrase stays in the source language. Drafts lead with a detail the shopper can use and preserve qualifications from the catalog. Review every claim before approving the draft.
+The generator uses the current catalog translation, up to 12,000 cleaned characters. Output language is configurable. The default length is short. A supporting phrase stays in the source language. Drafts name the selected product or a catalog detail, lead with a fact a shopper can use, and preserve qualifications from the catalog. Review every claim before approving the draft. Approved storefront text stays labeled as an AI-generated editorial review.
 
 Before saving, the generator checks indexed exact matches and compares the full wording of up to 100 recent drafts and 100 recent customer reviews for that product. It counts rejected matches under Duplicates. A repeated catalog excerpt alone can appear in distinct drafts. Prior drafts stay available for manual review.
 
