@@ -38,7 +38,7 @@ for (const total of [1,2,5,10,11,12,13,14,15,37,100]) {
     assert.equal(jobs.length,0);
     handlers['#rw-runclick']();
     assert.equal(new Set(jobs.map(j=>j.batch_id)).size,1);
-    assert.ok(jobs.every(j=>j.count>0 && j.count<=group && j.expected_model==='vendor/paid' && !('attempt' in j)));
+    assert.ok(jobs.every(j=>/^[a-f0-9]{16}$/.test(j.batch_id) && j.count>0 && j.count<=group && j.expected_model==='vendor/paid' && !('attempt' in j)));
     if(failed) {
       assert.equal(jobs.length,1,'Stop on failure even if a previous server version asks for retry');
       continue;
@@ -287,3 +287,32 @@ for (const scenario of ['recover','exhaust','off','stale','capacity']) {
   }
 }
 console.log('PASS evidence and JSON group recovery, inherited retry counts, provider wait, and seven-draft resume');
+
+// Genuine Feedback product search must read #rw-psearch, not the generator #rw-search field.
+{
+  const genuine = require('node:fs').readFileSync(process.argv[2].replace(/generator\.js$/, 'genuine.js'), 'utf8');
+  const handlers = {}, fields = { '#rw-psearch': 'Note', '#rw-pid': '' };
+  let shown = false;
+  function $(selector) {
+    const key = selector && selector.key ? selector.key : (typeof selector === 'string' ? selector : '#rw-psearch');
+    const api = {
+      key,
+      on(event, fn) { handlers[key + event] = fn; return api; },
+      val(v) { if (v === undefined) return fields[key] || ''; fields[key] = v; return api; },
+      hide() { if (key === '#rw-presults') shown = false; return api; },
+      show() { if (key === '#rw-presults') shown = true; return api; },
+      empty() { return api; },
+      toggle(v) { if (key === '#rw-presults') shown = !!v; return api; },
+      text(v) { if (v !== undefined) fields[key] = v; return api; },
+      append() { return api; },
+      appendTo() { return api; }
+    };
+    return api;
+  }
+  $.trim = (v) => String(v || '').trim();
+  $.getJSON = (_, fn) => fn([{ id: 148, name: 'Notebook' }]);
+  require('node:vm').runInNewContext(genuine, { $, setTimeout: (fn) => fn(), clearTimeout() {} });
+  handlers['#rw-psearchinput'].call($('#rw-psearch'));
+  assert.equal(shown, true, 'Genuine search shows matching products');
+}
+console.log('PASS genuine feedback product search');

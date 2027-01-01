@@ -101,7 +101,7 @@
             <div class="col-sm-6 form-group"><label>Highest rating</label><select id="rw-max" class="form-control"><option>1</option><option>2</option><option>3</option><option>4</option><option selected>5</option></select></div>
           </div>
           <div class="row">
-            <div class="col-sm-6 form-group"><label>Review length</label><select id="rw-len" class="form-control"><option value="mixed">Mixed</option><option value="short">Short</option><option value="medium">Medium</option><option value="detailed">Detailed</option></select></div>
+            <div class="col-sm-6 form-group"><label>Review length</label><select id="rw-len" class="form-control"><option value="short" selected>Short</option><option value="mixed">Mixed</option><option value="medium">Medium</option><option value="detailed">Detailed</option></select></div>
             <div class="col-sm-6 form-group"><label>Writing tone</label><select id="rw-tone" class="form-control"><option value="mixed">Mixed</option><option value="casual">Casual</option><option value="conversational">Conversational</option><option value="professional">Professional</option></select></div>
           </div>
           <div class="form-group"><label>Sample date</label>
@@ -268,7 +268,7 @@
         $('#rw-recovery').hide();
         var options = {
           output_limit: outputLimit(),
-          expected_model: model, csrf: csrf, batch_id: Math.random().toString(16).slice(2, 10) + Date.now().toString(16).slice(-4),
+          expected_model: model, csrf: csrf, batch_id: (function () { var hex = ''; while (hex.length < 16) hex += Math.random().toString(16).slice(2); return hex.slice(0, 16); })(),
           min_rating: $('#rw-min').val(), max_rating: $('#rw-max').val(), length: $('#rw-len').val(),
           tone: $('#rw-tone').val(), language: $('#rw-lang').val(), date_mode: $('#rw-dmode').val(),
           date_from: $('#rw-from').val(), date_to: $('#rw-to').val()
@@ -378,7 +378,7 @@
               metrics();
             });
           }
-          $.ajax({ url: base + '/generate&user_token=' + token, type: 'POST', dataType: 'text', timeout: 105000,
+          $.ajax({ url: base + '/generate&user_token=' + token, type: 'POST', dataType: 'text', timeout: 120000,
             xhrFields: { onprogress: function (e) { consume(e.target.responseText, false); } },
             data: $.extend({}, options, job, {stream: 1, source: sources[id] || ''})
           }).done(function (text) {
@@ -594,7 +594,7 @@
         if (q.length < 2) { res.hide(); return; }
         t = setTimeout(function () {
           $.getJSON(base + '/search&user_token=' + token + '&q=' + encodeURIComponent(q), function (rows) {
-            if ($.trim($('#rw-search').val()) !== q) return;
+            if ($.trim($('#rw-psearch').val()) !== q) return;
             res.empty();
             rows.forEach(function (r) { $('<a></a>').text(r.name).on('click', function () { $('#rw-pid').val(r.id); $('#rw-ppicked').text('Selected: ' + r.name); $('#rw-psearch').val(''); res.hide(); }).appendTo(res); });
             res.toggle(rows.length > 0);
@@ -626,7 +626,7 @@
                 </select>
                 <script>$('#rw-catalog').on('change', function () { if (this.value) $('#rw-model-id').val(this.value); });</script>
               {% endif %}
-              <p class="help-block">Paste a specific paid or free model ID, or save your key and click Fetch models. Save settings after choosing. OpenRouter enforces your account guardrails and billing. Automatic routers are disabled.</p>
+              <p class="help-block">Paste a specific paid or free model ID, or save your key and click Fetch models. Save settings after choosing, then run Test AI connection. OpenRouter enforces your account guardrails and billing. Automatic routers are disabled.</p>
             </div>
             <div class="form-group"><label>Max drafts per product per request</label><input type="number" name="max_per_product" min="1" max="5" value="{{ max_per_product }}" class="form-control" style="width:100px"></div>
             <div class="checkbox"><label><input type="checkbox" name="clear_key" value="1"> Remove stored key</label></div>
@@ -644,7 +644,7 @@
             <button name="rw_action" value="test" class="btn btn-success btn-block"{% if not model or not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-check"></i> Test AI connection</button>
             <button name="rw_action" value="fetch_models" class="btn btn-default btn-block" style="margin-top:8px"{% if not key_set or not can_modify %} disabled{% endif %}><i class="fa fa-refresh"></i> Fetch models</button>
           </form>
-          <p class="help-block">The test uses the saved model and may incur charges. Model discovery is cached for 24 hours per session.</p>
+          <p class="help-block">The test uses the saved key and model and may incur charges. Save settings first. Model discovery is cached for 24 hours per session.</p>
         </div></div>
       </div>
     </div>
