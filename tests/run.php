@@ -379,8 +379,22 @@ $c->mode='test';
 check($settingsPost('test')['connection'] && $c->payload['model']==='manual/paid-v2.1' && $c->payload['max_tokens']>=256,'Connection test uses saved paid ID');
 $c->mode='test_parts';
 check($settingsPost('test')['connection'] && $c->payload['model']==='manual/paid-v2.1','Connection test accepts content parts');
-$savedKey=$settingsPost('settings',['model'=>'manual/paid-v2.1','api_key'=>'Bearer fixture-key']);
-check($savedKey['key_set'] && $savedKey['model']==='manual/paid-v2.1','Save a pasted key after stripping a Bearer prefix');
+foreach ([
+    'Bearer fixture-key',
+    '"Bearer fixture-key-123"',
+    "\xEF\xBB\xBFBearer fixture-key",
+    "\xE2\x80\x8BBearer fixture-key",
+    "Bearer\xC2\xA0fixture-key",
+    "Bearer\xE2\x80\x8Bfixture-key",
+    '"fixture-key"'
+] as $pasted) {
+    $expected = strpos($pasted, 'fixture-key-123') !== false ? 'fixture-key-123' : 'fixture-key';
+    $savedKey=$settingsPost('settings',['model'=>'manual/paid-v2.1','api_key'=>$pasted]);
+    check($savedKey['key_set'] && $savedKey['model']==='manual/paid-v2.1'
+        && $c->model_setting_setting->settings['module_review_workspace_ai_key']===$expected,
+        'Save a pasted key after stripping quotes, Bearer, and copy-paste marks');
+}
+$settingsPost('settings',['model'=>'manual/paid-v2.1','api_key'=>'fixture-key']);
 $c->mode='polish';
 $polish = new ReflectionMethod(ControllerExtensionModuleReviewWorkspace::class,'polish');
 $polish->invoke($c,'Notebook',['Sample']);

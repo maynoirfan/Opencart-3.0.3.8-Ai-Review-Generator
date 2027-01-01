@@ -96,11 +96,22 @@ class ControllerExtensionModuleReviewWorkspace extends Controller {
     }
 
     private function normalizeKey($key) {
-        $key = trim((string)$key);
-        $key = preg_replace('/^Bearer\s+/i', '', $key);
-        $key = trim($key, " \t\"'");
-        $key = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}\x{00A0}]/u', '', $key);
-        return trim($key);
+        $key = (string)$key;
+        $previous = null;
+        for ($i = 0; $i < 5 && $key !== $previous; $i++) {
+            $previous = $key;
+            // Strip copy-paste marks and quotes before removing a Bearer prefix.
+            $key = preg_replace('/[\x{00A0}\x{2000}-\x{200A}\x{202F}\x{205F}\x{3000}]/u', ' ', $key);
+            $key = preg_replace('/[\x{200B}-\x{200D}\x{FEFF}]/u', '', $key);
+            $key = trim($key);
+            $key = trim($key, "\"'");
+            $key = trim($key);
+            if (preg_match('/^Bearer(?:\s+|(?=[A-Za-z0-9_-]))/i', $key)) {
+                $key = preg_replace('/^Bearer\s*/i', '', $key);
+            }
+            $key = trim($key);
+        }
+        return $key;
     }
 
     private function apiKey() {
