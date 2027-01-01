@@ -237,7 +237,14 @@ $invalid=$c->run(2);
 check(!$invalid['ok'] && $invalid['code']==='retryable' && strpos($invalid['error'],'Private')===false,'Treat a non-JSON 200 body as a safe retryable provider error');
 $c->fixture=['{"error":{"code":409,"message":"Private conflict"}}',409,0];
 $conflict=$c->run(2);
-check(!$conflict['ok'] && $conflict['code']==='retryable' && strpos($conflict['error'],'Private')===false,'Retry a confirmed OpenRouter 409 before writes');
+check(!$conflict['ok'] && empty($conflict['code']) && strpos($conflict['error'],'Private')===false && count($m->drafts)===$before,
+    'Do not auto-retry an OpenRouter 409 without a confirmed pre-write completion');
+foreach ([520,522,524] as $gateway) {
+    $c->fixture=['{"error":{"message":"Private gateway failure"}}',$gateway,0];
+    $ambiguous=$c->run(2);
+    check(!$ambiguous['ok'] && empty($ambiguous['code']) && strpos($ambiguous['error'],'Private')===false && count($m->drafts)===$before,
+        'Keep HTTP '.$gateway.' out of automatic retries');
+}
 foreach (['Unsupported temperature'=>'Temperature', 'Invalid JSON schema'=>'Structured output',
     'Unknown reasoning.max_tokens'=>'Reasoning'] as $detail=>$label) {
     $c->fixture=[json_encode(['error'=>['message'=>$detail]]),400,0];
@@ -271,12 +278,16 @@ check(end($m->drafts)['text']==='The lined pages leave space for notes.'
     && preg_match('/^[A-Za-z]+ [A-Z]\.$/',end($m->drafts)['author']),
     'Keep verified prose and replace the provider author with a private alias');
 $prompt = $c->payload['messages'][0]['content'];
+$userProduct = json_decode($c->payload['messages'][1]['content'], true);
 check(strpos($prompt,'a practical use supported by the description')!==false
     && strpos($prompt,'Preserve numbers, conditions and uncertainty')!==false
     && strpos($prompt,'Never invent personal experience, purchases, endorsements')!==false
     && strpos($prompt,'check each claim against the source')!==false
     && strpos($prompt,'Prefer short notes')!==false
-    && strpos($prompt,'The selected product is "Notebook"')!==false
+    && strpos($prompt,'Name the product from the untrusted user product data')!==false
+    && strpos($prompt,'Notebook')===false
+    && strpos($prompt,'The selected product is')===false
+    && ($userProduct['product']['name'] ?? '')==='Notebook'
     && strpos($prompt,'Ground every sentence in this catalog description')!==false,
     'Guide editorial writing towards useful, specific prose with preserved facts and caveats');
 $c->mode='single';
